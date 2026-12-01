@@ -53,8 +53,6 @@ def get_model_perplexity_and_size(
     """
     model_perplexity = evaluate(model, tokenizer)
     model_size = get_model_size(model, data_width=bitwidth, group_size=group_size)
-    print(f"\nmodel perplexity: {model_perplexity:.2f}")
-    print(f"model size: {model_size/MiB:.2f} MiB")
     return model_perplexity, model_size
 
 

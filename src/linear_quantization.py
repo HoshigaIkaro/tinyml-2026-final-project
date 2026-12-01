@@ -238,23 +238,20 @@ def linear_quantize_weight_per_channel(
     Returns:
         tuple[torch.Tensor, torch.Tensor, int]: (quantized tensor, scale tensor, zero point (always 0))
     """
-    dim_output_channels = 0
-    num_output_channels = tensor.shape[dim_output_channels]
-    scale = torch.zeros(num_output_channels, device=tensor.device)
+    # dim_output_channels = 0
+    # num_output_channels = tensor.shape[dim_output_channels]
+    # scale = torch.zeros(num_output_channels, device=tensor.device)
     ############### YOUR CODE STARTS HERE ###############
-    # Find the scale to perform quantization
-    for i in range(num_output_channels):
-        # scale for output channel (row) i
-        scale[i] = get_quantization_scale_for_weight(tensor[i], bitwidth)
-    # reshape into column vector
-    scale = scale.reshape((num_output_channels, 1))
+    q_min, q_max = get_quantized_range(bitwidth)
+    
+    # Find the scale to perform quantization:
+    #   for each row, find max absolute value and divide by q_max
+    #   effectively vectorize get_quantization_scale_for_weight
+    scale = tensor.abs().amax(dim=1, keepdim=True).to(torch.float32) / q_max
 
     # apply quantization with scale per channel
-    quantized_tensor = torch.zeros(
-        tensor.shape, device=tensor.device, dtype=torch.int8)
-    for i in range(num_output_channels):
-        quantized_tensor[i] = torch.round(
-            tensor[i] / scale[i]).clamp(*get_quantized_range(bitwidth))
+    rounded_tensor = torch.round(tensor / scale)
+    quantized_tensor = rounded_tensor.clamp(q_min, q_max).to(torch.int8)
 
     assert quantized_tensor.shape == tensor.shape
     ############### YOUR CODE ENDS HERE ###############
