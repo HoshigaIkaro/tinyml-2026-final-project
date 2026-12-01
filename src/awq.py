@@ -436,7 +436,7 @@ def pseudo_quantize_model_weight_auto_scale(
     q_group_size: int,
     input_feat: dict[str, list[torch.Tensor]]
 ):
-    """Pseudo quantizes the model in place with AWQ.
+    """Pseudo quantizes the model in place with AWQ, using auto scale for the decoder layers.
 
     Args:
         model (nn.Module): the model

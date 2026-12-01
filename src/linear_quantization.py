@@ -358,7 +358,7 @@ def quantized_linear(
 
 
 @torch.no_grad()
-def linear_pseudo_quantize_model(model: nn.Module, bitwidth: int, skip_if_in: tuple[str]):
+def linear_pseudo_quantize_model(model: nn.Module, bitwidth: int, skip_if_in: list[str]):
     """Pseudo quantizes the model in place with linear quantization of the Linear layers.
 
     Args:

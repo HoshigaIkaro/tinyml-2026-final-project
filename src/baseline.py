@@ -29,7 +29,8 @@ if __name__ == "__main__":
     model_perplexity = evaluate(model, tokenizer)
     print(model.device)
     print("Original Model")
-    model_size = get_model_size(model, data_width=32, group_size=-1) # f32, no groups
+    model_size = get_model_size(
+        model, data_width=32, group_size=-1)  # f32, no groups
     print(f"\nmodel perplexity: {model_perplexity:.2f}")
     print(f"model size: {model_size/MiB:.2f} MiB\n")
     gc.collect()
@@ -38,16 +39,29 @@ if __name__ == "__main__":
     print("Linear Quantized Model")
     bitwidth = 4
     linear_quantization.linear_pseudo_quantize_model(
-        model, bitwidth, (,))
+        model, bitwidth, [])
     model_perplexity = evaluate(model, tokenizer)
     model_size = get_model_size(
-        model, data_width=bitwidth, group_size=-1) # no groups
+        model, data_width=bitwidth, group_size=-1)  # no groups
     print(f"\nmodel perplexity: {model_perplexity:.2f}")
     print(f"model size: {model_size/MiB:.2f} MiB\n")
     gc.collect()
 
-    # AWQ quantized
+    # AWQ quantized round no auto scale for decoder layers
     print("AWQ Quantized Model")
+    recover_model()
+    gc.collect()
+    bitwidth = 4
+    awq.pseudo_quantize_model_weight(
+        model, w_bit=bitwidth, q_group_size=awq_group_size)
+    model_perplexity = evaluate(model, tokenizer)
+    model_size = get_model_size(
+        model, data_width=bitwidth, group_size=awq_group_size)
+    print(f"\nmodel perplexity: {model_perplexity:.2f}")
+    print(f"model size: {model_size/MiB:.2f} MiB\n")
+
+    # AWQ quantized auto scale
+    print("AWQ Quantized Model with Auto Scale")
     recover_model()
     gc.collect()
     bitwidth = 4
