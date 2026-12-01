@@ -448,7 +448,7 @@ def pseudo_quantize_model_weight_auto_scale(
         if isinstance(module, OPTDecoderLayer):
             auto_scale_block_opt(module, name, w_bit, q_group_size, input_feat)
 
-    for n, m in model.named_modules():
-        if isinstance(m, nn.Linear):
-            m.weight.data = pseudo_quantize_tensor(
-                m.weight.data, n_bit=w_bit, q_group_size=q_group_size)
+    for n, module in model.named_modules():
+        if isinstance(module, nn.Linear):
+            module.weight.data = pseudo_quantize_tensor(
+                module.weight.data, n_bit=w_bit, q_group_size=q_group_size)

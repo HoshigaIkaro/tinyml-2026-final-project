@@ -4,6 +4,7 @@ import copy
 import math
 from matplotlib import pyplot as plt
 import numpy as np
+import tqdm
 
 ##############################################
 # Linear Quantization Verification functions #
@@ -46,7 +47,8 @@ def linear_quantize(
     assert (fp_tensor.dtype == torch.float)
     assert (isinstance(scale, float) or
             # type: ignore
-            (scale.dtype == torch.float and scale.dim() == fp_tensor.dim())) # type: ignore
+            # type: ignore
+            (scale.dtype == torch.float and scale.dim() == fp_tensor.dim()))
     assert (isinstance(zero_point, int) or
             (zero_point.dtype == dtype and zero_point.dim() == fp_tensor.dim()))
 
@@ -226,18 +228,15 @@ def linear_quantize_weight_per_channel(
     tensor: torch.Tensor,
     bitwidth: int
 ) -> tuple[torch.Tensor, torch.Tensor, int]:
-    """
-    linear quantization for weight tensor
+    """linear quantization for weight tensor
         using different scales and zero_points for different output channels
 
-    tensor (torch.Tensor): floating weight to be quantized
-    bitwidth (int): quantization bit width
-    return:
-        tuple[
-            (torch.Tensor): quantized tensor,
-            (torch.Tensor): scale tensor,
-            (int): zero point (which is always 0)
-        ]
+    Args:
+        tensor (torch.Tensor): floating weight to be quantized
+        bitwidth (int): quantization bit width
+
+    Returns:
+        tuple[torch.Tensor, torch.Tensor, int]: (quantized tensor, scale tensor, zero point (always 0))
     """
     dim_output_channels = 0
     num_output_channels = tensor.shape[dim_output_channels]
@@ -359,3 +358,23 @@ def quantized_linear(
     # Make sure all value lies in the bitwidth-bit range
     output = output.round().clamp(*get_quantized_range(feature_bitwidth)).to(torch.int8)
     return output
+
+
+@torch.no_grad()
+def linear_pseudo_quantize_model(model: nn.Module, bitwidth: int, skip_if_in: tuple[str]):
+    """Pseudo quantizes the model in place with linear quantization of the Linear layers.
+
+    Args:
+        model (nn.Module): the model to quantize
+        bitwidth (int): the target bitwidth
+        skip_if_in (tuple[str]): a tuple of named modules to skip
+    """
+    for name, module in tqdm.tqdm(model.named_modules(), "running linear pseudo quantization"):
+        if not isinstance(module, nn.Linear) or name in skip_if_in:
+            continue
+        weight = module.weight.data
+        q_weight, scale, zero_point = linear_quantize_weight_per_channel(
+            weight, bitwidth)
+        module.weight.data = (
+            scale * (q_weight.float() - zero_point)
+        ).to(module.weight.dtype)
