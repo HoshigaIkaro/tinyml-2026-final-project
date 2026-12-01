@@ -3,6 +3,8 @@ import torch
 from torch import nn
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 from datasets import load_dataset
+import time
+from contextlib import contextmanager
 
 
 def evaluate(model: nn.Module, tokenizer: PreTrainedTokenizerBase) -> float:
@@ -63,7 +65,7 @@ def get_model_size(model: nn.Module, data_width: int = 16, group_size: int = -1)
     data_width (int): the data width in bits
     group_size (int): the group size in bits
     """
-    bits_per_element = data_width
+    bits_per_element: float = data_width
     if group_size != -1:
         bits_per_element += (16 + 4) / group_size
 
@@ -94,3 +96,16 @@ def check_fast_correct(model_path: str) -> bool:
     # both should start with 2
     print(slow(text).input_ids[:5], fast(text).input_ids[:5])
     return same
+
+@contextmanager
+def timer(label):
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+    t0 = time.perf_counter()
+    yield
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    dt = time.perf_counter() - t0
+    mem = torch.cuda.max_memory_allocated() / GiB if torch.cuda.is_available() else 0
+    print(f"[time] {label}: {dt:.1f}s  (peak VRAM {mem:.2f} GiB)")

@@ -7,6 +7,11 @@ import awq
 import linear_quantization
 import gc
 
+MODELS = [
+    "facebook/opt-1.3b",
+    "facebook/opt-2.7b"
+]
+
 if __name__ == "__main__":
     #######################
     # Set the config here #
@@ -22,8 +27,10 @@ if __name__ == "__main__":
     model = AutoModelForCausalLM.from_pretrained(model_path, device_map="auto")
 
     # preserve baseline snapshot
-    baseline_model = copy.deepcopy(model)
-    def recover_model(): return model.load_state_dict(baseline_model.state_dict())
+    baseline_sd = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    def recover_model(): model.load_state_dict(baseline_sd)
+    # baseline_model = copy.deepcopy(model)
+    # def recover_model(): return model.load_state_dict(baseline_model.state_dict())
 
     # Evaluate the original model
     model_perplexity = evaluate(model, tokenizer)

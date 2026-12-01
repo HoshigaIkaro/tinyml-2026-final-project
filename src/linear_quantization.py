@@ -2,7 +2,6 @@ import torch
 from torch import nn
 import copy
 import math
-from matplotlib import pyplot as plt
 import numpy as np
 import tqdm
 
@@ -131,6 +130,7 @@ def plot_weight_distribution(model, bitwidth=32, layer_idx=10, sample_ratio=1.0)
                    If None, it tries to plot the whole model (Warning: likely too many plots).
         sample_ratio: Fraction of weights to sample for faster plotting (0.0 to 1.0).
     """
+    from matplotlib import pyplot as plt
 
     # 1. Filter parameters for the specific Qwen layer
     # OPT parameter names contain "decoder.layers.{i}." (substring match below works for both)
