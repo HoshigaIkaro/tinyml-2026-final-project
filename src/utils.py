@@ -48,7 +48,7 @@ def get_model_perplexity_and_size(
     bitwidth: int,
     group_size: int = -1
 ) -> tuple[float, float]:
-    """Returns the model's perplexity and size in bits
+    """Returns the model's perplexity and parameter size in bits
 
     Args:
         model (nn.Module): the model
@@ -63,7 +63,7 @@ def get_model_perplexity_and_size(
 
 
 def get_model_size(model: nn.Module, data_width: int = 16, group_size: int = -1) -> float:
-    """ returns the model size in terms of bits.
+    """ returns the model size in terms of bits required for the parameters.
 
     model (nn.Module): the model to evaluate
     data_width (int): the data width in bits

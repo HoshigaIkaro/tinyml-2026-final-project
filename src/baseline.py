@@ -38,11 +38,11 @@ if __name__ == "__main__":
     # def recover_model(): model.load_state_dict(baseline_sd)
     # baseline_model = copy.deepcopy(model)
     # def recover_model(): return model.load_state_dict(baseline_model.state_dict())
-    def recover_model(): 
+    def recover_model():
         gc.collect()
         torch.cuda.empty_cache()
         return AutoModelForCausalLM.from_pretrained(
-        model_path, device_map="auto")
+            model_path, device_map="auto")
     # Evaluate the original model
     print(model.device)
 
@@ -100,7 +100,7 @@ if __name__ == "__main__":
     bitwidth = 4
     input_feat = utils.get_calib_feat_mean(model, tokenizer)
     smoothquant.smooth_and_pseudo_quantize(
-        model, w_bit=bitwidth, q_group_size=awq_group_size, migration_strength=torch.Tensor([0.5]).to(device=model.device), input_feat=input_feat)
+        model, w_bit=bitwidth, q_group_size=awq_group_size, migration_strength=0.5, input_feat=input_feat)
     model_perplexity = evaluate(model, tokenizer)
     model_size = get_model_size(
         model, data_width=bitwidth, group_size=awq_group_size)

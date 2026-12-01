@@ -10,11 +10,11 @@ import math
 from utils import InputFeatures, pseudo_quantize_tensor
 
 
-@torch.no_grad
+@torch.no_grad()
 def get_smoothing_factor(
     x: torch.Tensor,
     w: torch.Tensor | list[torch.Tensor],
-    migration_strength: torch.Tensor
+    migration_strength: float
 ) -> torch.Tensor:
     """Computes per-channel smoothing factor for a linear layer
 
@@ -22,11 +22,13 @@ def get_smoothing_factor(
         x (torch.Tensor): input tensor, shape (number of tokens, input channels)
         w (torch.Tensor | list[torch.Tensor]): weight tensor or a list of weight tensors all with same shape;
             shape (output channels dimension, input channels)
-        migration_strength (torch.Tensor): the migration strength
+        migration_strength (float): the migration strength
 
     Returns:
         torch.Tensor: a float32 tensor of per-channel scales; of shape (input channels, )
     """
+    assert len(x.shape) == 2
+
     # input channel j: max(|x[:, j|)^migration_strength
     x_abs_max = x.abs().amax(dim=0)  # shape: (input channels,)
 
@@ -37,16 +39,16 @@ def get_smoothing_factor(
         w_abs_max = w.abs().amax(dim=0)  # shape: (input channels, )
 
     scales = x_abs_max.float().pow(migration_strength) / \
-        w_abs_max.float().pow(1 - migration_strength)
+        w_abs_max.float().clamp(min=1e-4).pow(1 - migration_strength)
     return scales.clamp(min=1e-4)  # shape: (input channels, )
 
 
-@torch.no_grad
+@torch.no_grad()
 def smooth_ln_fcs(
     ln: nn.LayerNorm,
     fcs: nn.Linear | list[nn.Linear],
     x: torch.Tensor,
-    migration_strength: torch.Tensor,
+    migration_strength: float,
 ):
     assert len(x.shape) == 2
     if isinstance(fcs, nn.Linear):
@@ -65,11 +67,11 @@ def smooth_ln_fcs(
         fc.weight.data = (fc.weight.data.float() * s).to(fc.weight.data.dtype)
 
 
-@torch.no_grad
+@torch.no_grad()
 def smooth_block_opt(
     block: OPTDecoderLayer,
     name: str,
-    migration_strength: torch.Tensor,
+    migration_strength: float,
     input_feat: InputFeatures,
 ):
     device = block.self_attn.q_proj.weight.device
@@ -102,7 +104,7 @@ def smooth_and_pseudo_quantize(
     model: nn.Module,
     w_bit: int,
     q_group_size: int,
-    migration_strength: torch.Tensor,
+    migration_strength: float,
     input_feat: InputFeatures
 ):
     def quantize_activation_hook(module: nn.Module, input: tuple[torch.Tensor]):
