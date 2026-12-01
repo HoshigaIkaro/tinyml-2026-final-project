@@ -114,7 +114,7 @@ def smooth_and_pseudo_quantize(
         if isinstance(module, OPTDecoderLayer):
             smooth_block_opt(module, name, migration_strength, input_feat)
 
-    # for n, module in model.named_modules():
+    for n, module in model.named_modules():
         if isinstance(module, nn.Linear):
             module.weight.data = pseudo_quantize_tensor(
                 module.weight.data, n_bit=w_bit, q_group_size=q_group_size)

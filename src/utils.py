@@ -184,7 +184,44 @@ def get_calib_dataset(
 
 
 @torch.no_grad()
-def get_calib_feat(
+def get_calib_feat_mean(
+    model: nn.Module,
+    tokenizer: PreTrainedTokenizerBase
+) -> dict[str, list[torch.Tensor]]:
+    input_dict = dict()
+
+    def stat_input_mean_hook(m, x, y, name):
+        if isinstance(x, tuple):
+            x = x[0]
+        x_max = x.view(-1, x.shape[-1]).abs().mean(dim=0).cpu().detach()
+        if name not in input_dict:
+            input_dict[name] = [x_max]
+        else:
+            input_dict[name] += [x_max]
+
+    hooks = []
+    for name, m in model.named_modules():
+        if isinstance(m, nn.Linear):
+            hooks.append(
+                m.register_forward_hook(
+                    partial(stat_input_mean_hook, name=name)))
+
+    print("Collecting activation scales...")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    samples = get_calib_dataset(tokenizer)
+    pbar = tqdm.tqdm(samples)
+    for input_ids in pbar:
+        input_ids = input_ids.to(device)
+        model(input_ids)
+
+    for hook in hooks:
+        hook.remove()
+    return input_dict
+
+
+@torch.no_grad()
+def get_calib_feat_max(
     model: nn.Module,
     tokenizer: PreTrainedTokenizerBase
 ) -> dict[str, list[torch.Tensor]]:
@@ -193,7 +230,7 @@ def get_calib_feat(
     def stat_input_max_hook(m, x, y, name):
         if isinstance(x, tuple):
             x = x[0]
-        x_max = x.view(-1, x.shape[-1]).abs().mean(dim=0).cpu().detach()
+        x_max = x.view(-1, x.shape[-1]).abs().amax(dim=0).cpu().detach()
         if name not in input_dict:
             input_dict[name] = [x_max]
         else:

@@ -38,11 +38,13 @@ if __name__ == "__main__":
     # def recover_model(): model.load_state_dict(baseline_sd)
     # baseline_model = copy.deepcopy(model)
     # def recover_model(): return model.load_state_dict(baseline_model.state_dict())
-    def recover_model(): return AutoModelForCausalLM.from_pretrained(model_path, device_map="auto")
+    def recover_model(): 
+        gc.collect()
+        torch.cuda.empty_cache()
+        return AutoModelForCausalLM.from_pretrained(
+        model_path, device_map="auto")
     # Evaluate the original model
     print(model.device)
-
-
 
     # print("Original Model")
     # model_perplexity = evaluate(model, tokenizer)
@@ -82,7 +84,7 @@ if __name__ == "__main__":
     # print("AWQ Quantized Model with Auto Scale")
     # gc.collect()
     # bitwidth = 4
-    input_feat = utils.get_calib_feat(model, tokenizer)
+    # input_feat = utils.get_calib_feat_mean(model, tokenizer)
     # awq.pseudo_quantize_model_weight_auto_scale(
     #     model, w_bit=bitwidth, q_group_size=awq_group_size, input_feat=input_feat)
     # model_perplexity = evaluate(model, tokenizer)
@@ -96,6 +98,7 @@ if __name__ == "__main__":
     print("SmoothQuantized Model")
     gc.collect()
     bitwidth = 4
+    input_feat = utils.get_calib_feat_mean(model, tokenizer)
     smoothquant.smooth_and_pseudo_quantize(
         model, w_bit=bitwidth, q_group_size=awq_group_size, migration_strength=torch.Tensor([0.5]).to(device=model.device), input_feat=input_feat)
     model_perplexity = evaluate(model, tokenizer)
