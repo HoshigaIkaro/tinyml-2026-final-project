@@ -104,13 +104,14 @@ def smooth_and_pseudo_quantize(
     model: nn.Module,
     w_bit: int,
     q_group_size: int,
+    a_group_size: int,
     migration_strength: float,
     input_feat: InputFeatures
 ):
     # TODO: FIX PER-TOKEN DYNAMIC QUANTIZATION
     def quantize_activation_hook(module: nn.Module, input: tuple[torch.Tensor]):
         x = input[0]
-        x_quant = pseudo_quantize_tensor(x, w_bit, q_group_size)
+        x_quant = pseudo_quantize_tensor(x, w_bit, a_group_size)
         return (x_quant,)
     
     for name, module in model.named_modules():

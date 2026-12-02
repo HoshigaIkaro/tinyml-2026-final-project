@@ -100,7 +100,7 @@ if __name__ == "__main__":
     bitwidth = 4
     input_feat = utils.get_calib_feat_mean(model, tokenizer)
     smoothquant.smooth_and_pseudo_quantize(
-        model, w_bit=bitwidth, q_group_size=awq_group_size, migration_strength=0.5, input_feat=input_feat)
+        model, w_bit=bitwidth, q_group_size=128, a_group_size=128, migration_strength=0.5, input_feat=input_feat)
     model_perplexity = evaluate(model, tokenizer)
     model_size = get_model_size(
         model, data_width=bitwidth, group_size=awq_group_size)
