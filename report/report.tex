@@ -1,0 +1,245 @@
+\documentclass{article}
+\usepackage[preprint,nonatbib]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs,graphicx}
+\usepackage[hidelinks]{hyperref}
+\title{Evaluating Group-wise 4-bit Weight and Activation\\Quantization on Llama and OPT}
+\author{Danny Antonelli \qquad Sushrut Borkar \qquad Tony Chen \\ MIT 6.5940 Final Project}
+\begin{document}
+\maketitle
+\begin{abstract}
+We evaluate group-wise four-bit quantization of the weights and activations
+in language-model decoder projections (W4A4). Extending the weight-only
+exercise in MIT 6.5940 Lab~4, we compare plain rounding with channel
+scaling from Activation-aware Weight Quantization (AWQ) and SmoothQuant.
+We vary the weight and activation group sizes and measure the increase in
+WikiText-2 perplexity relative to each model in 16-bit floating point
+(FP16). With 128 weights per group, reducing the activation group size
+from 128 to 32 lowered validation perplexity for all three methods on all
+four checkpoints. Among the validation-selected settings, AWQ yielded the
+smallest test perplexity increases on Llama-3.2-1B and 3B (2.44 and 0.95
+points). SmoothQuant yielded the smallest increases on OPT-1.3B and 2.7B
+(1.31 and 0.53 points).
+\end{abstract}
+
+\section{Introduction}
+How closely can group-wise four-bit quantization of both weights and
+activations preserve FP16 perplexity? We study this question on two
+Llama-3.2 models and use two OPT models for comparison, including the
+OPT-1.3B checkpoint from Lab~4~\cite{lab}. The lab evaluates grouped
+weight quantization with floating-point activations. We extend its
+quantize--dequantize procedure to the inputs of decoder linear layers
+and evaluate the resulting models on the same next-token prediction task.
+
+A decoder represents each token (a word or part of a word) by a vector of
+activations. A linear projection multiplies those activations by learned
+weights and sums the products. Under group-wise quantization, adjacent
+features share a range and a spacing between representable values. A
+four-bit group spanning 0 to 15 can represent every integer in that range.
+If a single feature extends the range to 150, the spacing becomes 10 and
+values such as 1 and 4 both round to zero. Smaller groups limit how many
+features share the range of an extreme value.
+
+We compare two choices within this procedure. The first is the number of
+weights or activations assigned to each group. The second is the scaling
+applied before rounding. Plain rounding uses the observed values directly.
+AWQ uses typical input magnitudes to select weight-channel scales, and
+SmoothQuant uses activation and weight peaks to balance their ranges.
+All three methods use the same four-bit quantizer. We first compare them
+at common group sizes, then evaluate the settings selected on validation
+text against the FP16 reference for each checkpoint.
+
+\section{Background and related work}
+\paragraph{Lab 4.}
+Part~A of the homework develops affine quantization, which maps values to
+integer codes using a spacing and an offset, and applies it to a fully
+connected layer. Part~B uses three-bit weights in groups of 128 on OPT-1.3B.
+Question~5 compares retaining the weights of the 1\% of input channels with
+the largest mean absolute activations in floating point against retaining a
+random 1\%. Question~6 rescales the channels and searches for the scale
+exponent that best preserves the output~\cite{lab}. Both exercises use
+floating-point activations at inference. We retain the lab's simulation of
+weight rounding and extend it to the input features of each decoder
+projection, with a separate group size for each operand.
+
+\paragraph{Activation-aware Weight Quantization (AWQ).}
+Lin et al.\ use the magnitude of observed activations to identify weight
+channels that benefit from finer effective precision~\cite{awq}. Multiplying
+a weight column by a scale factor and dividing the corresponding input by
+that factor preserves the projection before rounding. Scaling up a column
+can reduce its effective rounding error, although expanding the group's
+range may increase error elsewhere. AWQ chooses scales by comparing
+projection or module outputs on a small sample of text, a procedure called
+calibration. We evaluate the lab's version of this weight-only search with
+both floating-point and four-bit inputs.
+
+\paragraph{SmoothQuant.}
+Xiao et al.\ found that unusually large activations often recur in the same
+channels across tokens~\cite{smooth}. These channels can determine the
+rounding interval even when each token has its own activation range.
+SmoothQuant suppresses the peaks by dividing each input channel by a
+calibrated factor and multiplying the corresponding weight column by the
+same factor. The original work evaluates eight-bit weights and activations
+(W8A8). At W4A4 the weight group has only sixteen levels with which to
+represent the expanded range.
+
+\section{Methods}
+\paragraph{Projection and quantizer.}
+Let $X$ contain one row of activations per token and $W$ one row of weights
+per output feature. Let $s_j>0$ be the scale for input feature $j$ and let
+$S$ be the diagonal matrix with these scales on its diagonal. Dividing feature
+$j$ by $s_j$ and multiplying its weights by $s_j$ leaves every product in the
+projection unchanged. With $T$ denoting matrix transpose and the constant
+offset (bias) omitted, the original output $Y$ and simulated output
+$\widehat Y$ are
+\begin{align}
+ Y &= XW^T=(XS^{-1})(WS)^T, \label{eq:scale}\\
+ \widehat Y &= Q_{G_a}(XS^{-1})\,Q_{G_w}(WS)^T. \label{eq:quant}
+\end{align}
+$Q_G$ rounds each group of $G$ consecutive entries in a row to integer codes,
+then converts the codes back to floating-point values (dequantization).
+$G_w$ is the number of adjacent weights in a group within one output row.
+$G_a$ is the number of activation features grouped within one token.
+For example, $(G_w,G_a)=(128,32)$ specifies 128 weights per group and 32
+activations per group. Plain rounding sets every $s_j$ to one.
+
+For a group $u$, define $l=\min(0,\min u)$ and $h=\max(0,\max u)$. A
+nonzero range gives step $t=(h-l)/15$ and zero point (the code representing zero) $z=\mathrm{round}(-l/t)$.
+The reconstructed value of element $i$ is
+\[
+ Q_G(u)_i=t\bigl[\mathrm{clip}(\mathrm{round}(u_i/t)+z,0,15)-z\bigr].
+\]
+Clipping limits each code to the range 0 through 15. The construction
+includes zero for single-sign groups and reconstructs an all-zero group
+exactly. We compute ranges and round in 32-bit floating point (FP32), then
+cast the reconstructed values to FP16. Weight ranges are fixed at inference.
+Activation ranges are computed separately for each token as it enters the layer.
+
+\paragraph{Choosing the scale.}
+For AWQ, let $m_j$ be the mean absolute calibration activation in input channel
+$j$. We form $s_j=\max(m_j,10^{-4})^r$, then divide the scale vector by
+$\sqrt{\min_j s_j\max_j s_j}$. For each set $\mathcal P$ of projections
+sharing an input, we choose the exponent $r\in\{0,0.5,1\}$ to minimize
+\[
+ \sum_{W\in\mathcal P}\big\|X_c\,[Q_{G_w}(WS)S^{-1}-W]^T\big\|_F^2,
+ \qquad S=\mathrm{diag}(s).
+\]
+Here $X_c$ contains sampled calibration inputs with their original signs.
+The squared norm $\|\cdot\|_F^2$ adds the squared differences between
+original and reconstructed outputs over all sampled tokens and output features.
+Every candidate uses the original weights and the same floating-point
+inputs. The homework searches twenty exponents and can score the output
+of an entire attention block. Our three-candidate search scores the linear
+projections sharing an input jointly.
+
+For SmoothQuant, let $a_j$ be the maximum absolute calibration activation in
+channel $j$ and $b_j$ the maximum absolute weight in the corresponding column
+over all projections that share that input. We use the published scale
+$s_j=a_j^\alpha/b_j^{1-\alpha}$, with a lower bound of $10^{-5}$ on each magnitude
+and on the resulting scale. A single calibration token can determine $a_j$.
+The exponent $\alpha$ balances the activation and weight peaks. We test $\alpha\in\{0.25,0.50,0.75\}$.
+
+\paragraph{Placement in the decoder.}
+We quantize the weights and inputs of linear projections in the attention
+and feed-forward blocks. Attention projects a shared input into queries,
+keys, and values. The query and key determine how much weight to assign
+each token's value. Llama's feed-forward block likewise projects one input
+into a feature vector and a gate that modulates it. When projections share
+the output of a normalization layer, we divide that layer's learned
+multiplier and any bias by the channel scales and multiply the corresponding
+columns of every consuming projection by the same scales. This implements
+Eq.~\eqref{eq:scale} for all consumers simultaneously.
+
+SmoothQuant applies scales at these normalization outputs. AWQ also rescales
+the final projection in each block, where we divide the input explicitly.
+The remaining operations, including token embeddings and the output
+projection over the vocabulary, use floating point. The matrix multiplications
+use dequantized values. Our evaluation therefore measures predictive quality
+under four-bit rounding.
+
+\section{Experimental design}
+We evaluate two Llama-3.2 checkpoints (1B and 3B parameters) and two OPT
+checkpoints (1.3B and 2.7B) on WikiText-2, a corpus drawn from Wikipedia
+articles~\cite{wikitext}. Each configuration starts from the same FP16
+weights as its reference. Within each split, we concatenate the records in
+order with two newlines between records and tokenize the text with the
+checkpoint's own tokenizer. We divide the token stream into nonoverlapping
+windows of length 1,024 and reset the context at each boundary. The first
+token supplies context for the next, giving 1,023 scored targets per window.
+
+\paragraph{Metric.}
+Let $p_i$ be the model's probability for the observed next token at position
+$i$. Over $N$ targets, the total negative log-likelihood (NLL) is
+$L=-\sum_i\ln p_i$ and perplexity (PPL) is $\exp(L/N)$. The natural
+logarithm measures loss in nats. A model that assigns probability $1/4$ to
+every observed token has perplexity 4. We report the increase
+$\Delta\mathrm{PPL}=\mathrm{PPL}_{\mathrm{quantized}}-
+\mathrm{PPL}_{\mathrm{FP16}}$ on identical tokens and compute differences
+before rounding for display. Each checkpoint is compared with its own
+reference because different tokenizers may assign different units of
+prediction to the same text.
+
+\paragraph{Calibration and model selection.}
+The first four training windows (4,096 tokens) supply channel means and
+peaks. For the AWQ search we retain sixteen evenly spaced input vectors
+per window, preserving their signs, for a total of 64 vectors per
+projection group. For each method and checkpoint, we select the configuration
+with the lowest perplexity on the first four validation windows (4,092
+targets). Starting from $(G_w,G_a)=(128,128)$, we reduce one group width
+at a time to 64 or 32. The width comparison fixes SmoothQuant at
+$\alpha=0.5$. We also test $\alpha=0.25$ and $0.75$ at $(128,128)$.
+AWQ repeats the exponent search for each weight width and reuses the
+resulting scales across activation widths.
+
+\paragraph{Held-out evaluation.}
+We measure test perplexity on the first sixteen windows (16,368 targets
+per checkpoint) on an NVIDIA L4. At common group widths of 128, we
+evaluate plain, AWQ-scaled, and SmoothQuant-scaled W4A4. For comparison
+with the homework, we also evaluate four-bit weights with FP16 activations
+(W4A16), including a plain baseline with one range per output row. Finally,
+we score each method's validation-selected W4A4 configuration on the same
+test windows. The homework uses the Pile for calibration and forty
+2,048-token WikiText-2 windows for evaluation. We therefore use the FP16
+and weight-only baselines measured under our own protocol.
+
+\input{findings}
+\section*{Contributions}
+Danny Antonelli, Sushrut Borkar, and Tony Chen contributed equally to this project.
+
+\begin{thebibliography}{9}
+\bibitem{lab} MIT 6.5940, EfficientML.ai. \emph{Lab 4: Quantization}.
+Course homework notebook, Parts A and B, especially Questions 4--6.
+\bibitem{awq} J. Lin, J. Tang, H. Tang, S. Yang, W.-M. Chen, W.-C. Wang,
+G. Xiao, X. Dang, C. Gan, and S. Han.
+\href{https://proceedings.mlsys.org/paper_files/paper/2024/hash/42a452cbafa9dd64e9ba4aa95cc1ef21-Abstract-Conference.html}{AWQ: Activation-aware Weight Quantization for On-Device LLM Compression and Acceleration}.
+\emph{Proceedings of Machine Learning and Systems}, 6, 2024.
+\bibitem{smooth} G. Xiao, J. Lin, M. Seznec, H. Wu, J. Demouth, and S. Han.
+\href{https://proceedings.mlr.press/v202/xiao23c.html}{SmoothQuant: Accurate and Efficient Post-Training Quantization for Large Language Models}.
+\emph{International Conference on Machine Learning}, pp.~38087--38099, 2023.
+\bibitem{wikitext} S. Merity, C. Xiong, J. Bradbury, and R. Socher.
+\href{https://openreview.net/forum?id=Byj72udxe}{Pointer Sentinel Mixture Models}.
+\emph{International Conference on Learning Representations}, 2017.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Validation grid and implementation checks}
+Table~\ref{tab:grid} reports all W4A4 candidates evaluated on the four
+validation windows in the main experiment.
+\input{full_validation}
+
+On small Llama and OPT decoders, applying the scales with rounding disabled
+preserved the output scores for possible next tokens within floating-point
+rounding tolerance. The tests also compare the input received by a sampled
+projection with its expected rounded values. A fixed predictor with known
+probabilities verifies that each token receives equal weight when scoring
+windows of unequal length.
+
+\paragraph{Measurement records.}
+The \href{https://github.com/HoshigaIkaro/tinyml-2026-final-project}{project repository}
+contains the experiment driver and Colab notebook. The executed notebook
+records the four model comparisons. The saved scores and run settings in
+\path{results/full} identify the model and dataset revisions and supply
+the values for the tables.
+
+\end{document}

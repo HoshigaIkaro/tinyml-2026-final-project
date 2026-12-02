@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local desktop and document-editor files
+.DS_Store
+~$*
+
+# Local experiment output and intermediate LaTeX files
+/runs/
+/report/**/*.aux
+/report/**/*.out
+/report/**/*.synctex.gz

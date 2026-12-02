@@ -1,24 +1,21 @@
 [project]
 name = "quantization-comparison"
-version = "0.1.0"
-requires-python = ">=3.14"
+version = "0.2.0"
+requires-python = ">=3.10"
 dependencies = [
-    "torch",
-    "transformers", 
-    "accelerate", 
-    "sentencepiece",
-    "datasets", 
-    "zstandard", 
-    "tqdm", 
-    "matplotlib"
+    "torch>=2.6,<3",
+    "transformers==4.57.6",
+    "datasets>=3,<5",
+    "matplotlib",
 ]
 
-[dependency-groups]
-test = [
-    "pytest>=8.0",
-]
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+py-modules = ["awq", "baseline", "linear_quantization", "smoothquant", "utils"]
+package-dir = {"" = "src"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-v"

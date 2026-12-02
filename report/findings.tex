@@ -1,0 +1,83 @@
+\section{Results}
+\subsection{Comparison at common group sizes}
+Table~\ref{tab:matched} compares the three W4A4 methods under the same
+rounding rule with 128 weights and 128 activations per group. On
+Llama-3.2-1B, plain rounding produced a test perplexity of 16.31.
+AWQ reduced it to 14.13 and SmoothQuant to 15.67, compared with 10.36
+in FP16. On Llama-3.2-3B, the corresponding scores were 10.29, 9.71,
+and 10.14, compared with 8.20 in FP16. Thus both scaling rules
+improved on direct rounding at these widths, with AWQ giving the larger
+improvement on both Llama checkpoints.
+
+\input{full_tables}
+
+The same comparison favored SmoothQuant on OPT. On OPT-1.3B, plain
+rounding raised perplexity from 17.15 to 43.40. AWQ and SmoothQuant
+reduced it to 30.98 and 30.31, respectively. Both methods still left a
+substantial gap at these group sizes. On OPT-2.7B the gaps were smaller. Plain rounding scored 17.50, AWQ scored 15.71, and SmoothQuant scored
+15.36 against an FP16 reference of 14.63.
+
+The W4A16 rows in Table~\ref{tab:matched} give a baseline for the
+weight-grouping step inherited from the lab. With floating-point
+activations, replacing one range per output row with one range per 128
+weights reduced plain perplexity on all four checkpoints. For example,
+on Llama-3.2-1B perplexity fell from 19.76 to 12.57, and on OPT-1.3B
+it fell from 96.73 to 17.80.
+
+\subsection{Group size and scaling strength on validation text}
+At a weight width of 128, reducing the activation width from 128 to 32
+lowered validation perplexity for every method on every checkpoint
+(Table~\ref{tab:grid}). For plain rounding on Llama-3.2-1B, reducing only
+the weight width lowered perplexity from 11.89 to 10.54. Reducing only
+the activation width lowered it to 10.28. On OPT-1.3B, the corresponding
+changes were larger: 34.29 to 27.03 for smaller weight groups and 34.29
+to 17.53 for smaller activation groups.
+
+The scale parameter also affected validation perplexity. At $(128,128)$,
+increasing SmoothQuant strength from $\alpha=0.5$ to $0.75$ reduced
+OPT-1.3B perplexity from 26.08 to 15.98. The same change on Llama-3.2-3B
+moved perplexity only from 7.69 to 7.70. On OPT-1.3B, keeping
+$\alpha=0.5$ and reducing the activation width to 32 gave a slightly
+lower score of 15.04. Because we varied strength at the reference widths
+and held it fixed in the width sweep, the selection compares the measured
+candidates within this grid.
+
+Eleven of the twelve method--checkpoint pairs selected $(G_w,G_a)=(128,32)$.
+SmoothQuant on OPT-2.7B selected $(64,128)$, with validation perplexity
+11.80 versus 11.91 at $(128,32)$. All four selected SmoothQuant settings
+used $\alpha=0.5$.
+
+\subsection{Test perplexity at the selected settings}
+Table~\ref{tab:selected} reports the held-out result for each method after
+validation selection. On Llama-3.2-1B, AWQ at $(128,32)$ scored 12.80,
+compared with 13.88 for plain rounding and 13.72 for SmoothQuant at the
+same widths. On Llama-3.2-3B, AWQ scored 9.15, compared with 9.38 for
+plain rounding and 9.53 for SmoothQuant. The best measured gaps to FP16
+on the two Llama models were therefore 2.44 and 0.95 perplexity points,
+or 23.6\% and 11.6\% relative to their respective references.
+
+SmoothQuant at $(128,32)$ brought OPT-1.3B test perplexity down to 18.46,
+a gap of 1.31 points to FP16. At the same widths, AWQ scored 18.86 and
+plain rounding scored 21.01. On OPT-2.7B, the selected SmoothQuant setting
+scored 15.17, a gap of 0.53. The relative increases for these two
+SmoothQuant configurations were 7.7\% and 3.7\%.
+
+\section{Discussion and conclusion}
+For the two Llama checkpoints, AWQ with groups of 128 weights and 32
+activations best preserved FP16 perplexity among the configurations
+tested. Plain rounding was competitive on the larger Llama model. At the
+selected widths it achieved lower perplexity than SmoothQuant and finished
+within a quarter of a perplexity point of AWQ. Both OPT checkpoints favored SmoothQuant. On
+OPT-1.3B, reducing the number of activations per group had a larger effect
+than switching between the two scaling rules at the reference widths.
+Across all four models, the most consistent improvement on validation text
+came from reducing the activation width with the weight width fixed.
+
+These comparisons cover four checkpoints on a finite prefix of WikiText-2.
+Each test gap compares identical tokens within a checkpoint. The different
+tokenizers and FP16 references limit direct comparisons of absolute
+perplexity across model families. Group sizes and smoothing strength were
+selected from a limited grid on four validation windows, so the reported
+settings are the best among those evaluated. The simulation measures
+prediction quality under four-bit rounding. Evaluating speed or memory use
+would require an implementation that stores and computes with packed codes.

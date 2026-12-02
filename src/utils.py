@@ -1,234 +1,165 @@
-import tqdm
+"""Group-wise fake quantization, decoder layer selection, and scoring."""
+from dataclasses import dataclass
+from collections.abc import Iterable
+import math
+
 import torch
 from torch import nn
-from transformers import AutoTokenizer, PreTrainedTokenizerBase
-from datasets import load_dataset
-import time
-from functools import partial
-from contextlib import contextmanager
-
-type InputFeatures = dict[str, list[torch.Tensor]]
+from torch.nn import functional as F
 
 
-def evaluate(model: nn.Module, tokenizer: PreTrainedTokenizerBase) -> float:
-    """Evaluate the model using the provided tokenizer and the WikiText-2 dataset.
-
-    model (nn.Module): the model to evaluate
-    tokenizer (PreTrainedTokenizerBase): the tokenizer to use
-
-    returns the perplexity of the model.
-    """
-    testenc = load_dataset('Salesforce/wikitext',
-                           'wikitext-2-raw-v1', split='test')
-    testenc = tokenizer("\n\n".join(testenc['text']), return_tensors='pt')
-
-    testenc = testenc.input_ids.to(model.device)
-    nsamples = 40
-    model = model.eval()
-
-    nlls = []
-    for i in tqdm.tqdm(range(nsamples), desc="evaluating..."):
-        batch = testenc[:, (i * 2048):((i + 1) * 2048)].to(model.device)
-        with torch.no_grad():
-            lm_logits = model(batch).logits
-        shift_logits = lm_logits[:, :-1, :].contiguous().float()
-        shift_labels = testenc[:, (i * 2048):((i + 1) * 2048)][:, 1:]
-        loss_fct = nn.CrossEntropyLoss()
-        loss = loss_fct(
-            shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))
-        neg_log_likelihood = loss.float() * 2048
-        nlls.append(neg_log_likelihood)
-
-    return torch.exp(torch.stack(nlls).sum() / (nsamples * 2048)).item()
+def pseudo_quantize_tensor(w: torch.Tensor, n_bit: int = 4, q_group_size: int = -1):
+    """Affine round/dequantize along the last axis, independently per row."""
+    if not w.is_floating_point() or not 1 <= n_bit <= 8:
+        raise ValueError("Expected floating point inputs and a precision from 1 to 8")
+    width = w.shape[-1]
+    group = width if q_group_size == -1 else q_group_size
+    if group < 1 or width % group:
+        raise ValueError(f"Group {group} must divide the feature width {width}")
+    x = w.reshape(-1, group).float()
+    lo = x.amin(dim=1, keepdim=True).clamp(max=0)
+    hi = x.amax(dim=1, keepdim=True).clamp(min=0)
+    levels = 2**n_bit - 1
+    step = (hi - lo) / levels
+    step = torch.where(step == 0, 1., step)
+    zero = (-lo / step).round().clamp(0, levels)
+    code = ((x / step).round() + zero).clamp(0, levels)
+    return ((code - zero) * step).reshape_as(w).to(w.dtype)
 
 
-def get_model_perplexity_and_size(
-    model: nn.Module,
-    tokenizer: PreTrainedTokenizerBase,
-    bitwidth: int,
-    group_size: int = -1
-) -> tuple[float, float]:
-    """Returns the model's perplexity and size in bits
-
-    Args:
-        model (nn.Module): the model
-        tokenizer (PreTrainedTokenizerBase): the tokenizer to use
-        bitwidth (int): the bitwidth of the parameters
-        group_size (int, optional): the size of each group. Defaults to -1.
-    """
-    model_perplexity = evaluate(model, tokenizer)
-    model_size = get_model_size(
-        model, data_width=bitwidth, group_size=group_size)
-    return model_perplexity, model_size
+@dataclass
+class ProjectionGroup:
+    """Projections sharing an input; a preceding norm can absorb inverse scales."""
+    name: str
+    norm: nn.Module | None
+    linears: tuple[nn.Linear, ...]
 
 
-def get_model_size(model: nn.Module, data_width: int = 16, group_size: int = -1) -> float:
-    """ returns the model size in terms of bits.
-
-    model (nn.Module): the model to evaluate
-    data_width (int): the data width in bits
-    group_size (int): the group size in bits
-    """
-    bits_per_element: float = data_width
-    if group_size != -1:
-        bits_per_element += (16 + 4) / group_size
-
-    num_elements = 0
-    for param in model.parameters():
-        num_elements += param.numel()
-    return num_elements * bits_per_element
-
-
-Byte = 8
-KiB = 1024 * Byte
-MiB = 1024 * KiB
-GiB = 1024 * MiB
-
-
-def check_fast_correct(model_path: str) -> bool:
-    """ Returns whether the model's slow and fast tokenizers are the same
-    for the wikitext dataset.
-    """
-    slow = AutoTokenizer.from_pretrained(model_path, use_fast=False)
-    fast = AutoTokenizer.from_pretrained(model_path, use_fast=True)
-
-    testenc = load_dataset('Salesforce/wikitext',
-                           'wikitext-2-raw-v1', split='test')
-    text = "\n\n".join(testenc['text'])
-    same = slow(text).input_ids == fast(text).input_ids
-    print(same)
-    # both should start with 2
-    print(slow(text).input_ids[:5], fast(text).input_ids[:5])
-    return same
+def projection_groups(model):
+    groups = []
+    arch = model.config.model_type
+    if arch == "opt":
+        for i, b in enumerate(model.model.decoder.layers):
+            if not b.do_layer_norm_before:
+                raise ValueError("Expected pre-norm OPT")
+            a = b.self_attn
+            groups.extend([
+                ProjectionGroup(f"{i}.qkv", b.self_attn_layer_norm, (a.q_proj, a.k_proj, a.v_proj)),
+                ProjectionGroup(f"{i}.out", None, (a.out_proj,)),
+                ProjectionGroup(f"{i}.fc1", b.final_layer_norm, (b.fc1,)),
+                ProjectionGroup(f"{i}.fc2", None, (b.fc2,)),
+            ])
+    elif arch == "llama":
+        for i, b in enumerate(model.model.layers):
+            a, m = b.self_attn, b.mlp
+            groups.extend([
+                ProjectionGroup(f"{i}.qkv", b.input_layernorm, (a.q_proj, a.k_proj, a.v_proj)),
+                ProjectionGroup(f"{i}.out", None, (a.o_proj,)),
+                ProjectionGroup(f"{i}.gate_up", b.post_attention_layernorm, (m.gate_proj, m.up_proj)),
+                ProjectionGroup(f"{i}.down", None, (m.down_proj,)),
+            ])
+    elif arch == "gpt_neox":
+        for i, b in enumerate(model.gpt_neox.layers):
+            a, m = b.attention, b.mlp
+            groups.extend([
+                ProjectionGroup(f"{i}.qkv", b.input_layernorm, (a.query_key_value,)),
+                ProjectionGroup(f"{i}.out", None, (a.dense,)),
+                ProjectionGroup(f"{i}.up", b.post_attention_layernorm, (m.dense_h_to_4h,)),
+                ProjectionGroup(f"{i}.down", None, (m.dense_4h_to_h,)),
+            ])
+    else:
+        raise ValueError(f"Unsupported model type {arch}")
+    return groups
 
 
-def pseudo_quantize_tensor(
-    w: torch.Tensor,
-    n_bit: int = 4,
-    q_group_size: int = -1
-) -> torch.Tensor:
-    """Pseudo quantizes the tensor, preserving the original and returning a new tensor.
-
-    Args:
-        w (torch.Tensor): the tensor to quantize
-        n_bit (int, optional): the target bitwidth. Defaults to 4.
-        q_group_size (int, optional): the quantization group size. Defaults to -1.
-    """
-    org_w_shape = w.shape
-    if q_group_size > 0:
-        assert org_w_shape[-1] % q_group_size == 0
-        w = w.reshape(-1, q_group_size)
-
-    assert w.dim() == 2
-
-    # Calculate the maximum (\alpha) and minimum values (\beta) in the tensor.
-    max_val = w.amax(dim=1, keepdim=True)
-    assert max_val.dim() == 2 and max_val.size(
-        0) == w.size(0) and max_val.size(1) == 1
-    min_val = w.amin(dim=1, keepdim=True)
-    assert min_val.dim() == 2 and min_val.size(
-        0) == w.size(0) and min_val.size(1) == 1
-
-    # Calculate the scale factor and zero point.  (Formula 1 & 2)
-    max_int = 2 ** n_bit - 1
-    scales = (max_val - min_val).clamp(min=1e-5) / max_int
-    assert scales.shape == max_val.shape
-    zeros = (-torch.round(min_val / scales)).clamp_(0, max_int)
-    assert scales.shape == min_val.shape
-
-    assert torch.isnan(scales).sum() == 0
-    assert torch.isnan(w).sum() == 0
-
-    # Quantize W: Map values in the range [\beta, \alpha] to lie within [0, 2^b - 1] (Formula 3)
-    w = torch.clamp(torch.round(w / scales) + zeros, 0, max_int)
-    assert w.dim() == 2 and w.size(0) == scales.size(0) and w.size(1) == q_group_size
-
-    # Dequantize W (pseudo quantization, the inverse transformation of Formula 3)
-    w = (w - zeros) * scales
-    assert w.dim() == 2 and w.size(0) == scales.size(0) and w.size(1) == q_group_size
-
-    assert torch.isnan(w).sum() == 0
-
-    w = w.reshape(org_w_shape)
-    return w
+@dataclass
+class Calibration:
+    peak: torch.Tensor
+    mean_abs: torch.Tensor
+    samples: torch.Tensor
 
 
-def get_calib_dataset(
-    tokenizer: PreTrainedTokenizerBase,
-    n_samples: int = 256,
-    block_size: int = 512
-) -> list[torch.Tensor]:
-    dataset = load_dataset("mit-han-lab/pile-val-backup", split="validation")
-    dataset = dataset.shuffle(seed=42)
-    samples = []
-    n_run = 0
-    for data in dataset:
-        line = data["text"]  # type: ignore
-        line = line.strip()
-        line_encoded = tokenizer.encode(line)
-        if len(line_encoded) > block_size:
+@torch.inference_mode()
+def collect_calibration(model, groups, blocks, tokens_per_block=16):
+    """Keep channel statistics on all calibration tokens and a bounded signed sample."""
+    if tokens_per_block < 1:
+        raise ValueError("tokens_per_block must be positive")
+    stats, handles = {}, []
+
+    def observe(name):
+        def hook(module, args):
+            x = args[0].detach().reshape(-1, args[0].size(-1)).float()
+            magnitude = x.abs()
+            indices = torch.linspace(0, len(x)-1, min(len(x), tokens_per_block)).long()
+            sample = x.index_select(0, indices.to(x.device)).cpu()
+            peak, total = magnitude.amax(0).cpu(), magnitude.sum(0).cpu()
+            if name not in stats:
+                stats[name] = [peak, total, len(x), [sample]]
+            else:
+                acc = stats[name]
+                acc[0] = torch.maximum(acc[0], peak)
+                acc[1] += total
+                acc[2] += len(x)
+                acc[3].append(sample)
+        return hook
+
+    try:
+        for g in groups:
+            handles.append(g.linears[0].register_forward_pre_hook(observe(g.name)))
+        for block in blocks:
+            model.base_model(block.to(model.device), use_cache=False)
+    finally:
+        for handle in handles:
+            handle.remove()
+    return {name: Calibration(peak, total/count, torch.cat(samples))
+            for name, (peak, total, count, samples) in stats.items()}
+
+
+@torch.inference_mode()
+def apply_quantization(groups, scales, weight_group, activation_group):
+    """Modify a fresh model once. None for weight_group disables weight rounding."""
+    for group in groups:
+        s = scales.get(group.name)
+        if s is not None:
+            s = s.to(group.linears[0].weight.device)
+            if group.norm is not None:
+                group.norm.weight.copy_(group.norm.weight.float() / s)
+                bias = getattr(group.norm, "bias", None)
+                if bias is not None:
+                    bias.copy_(bias.float() / s)
+        for layer in group.linears:
+            for rows in layer.weight.split(256):
+                values = rows if s is None else (rows.float() * s).to(rows.dtype)
+                if weight_group is not None:
+                    values = pseudo_quantize_tensor(values, 4, weight_group)
+                rows.copy_(values)
+            divisor = s if group.norm is None else None
+            if divisor is not None or activation_group is not None:
+                def before_linear(module, args, divisor=divisor):
+                    x = args[0]
+                    if divisor is not None:
+                        x = (x.float() / divisor).to(x.dtype)
+                    if activation_group is not None:
+                        x = pseudo_quantize_tensor(x, 4, activation_group)
+                    return (x, *args[1:])
+                layer.register_forward_pre_hook(before_linear)
+
+
+@torch.inference_mode()
+def perplexity(model, blocks: Iterable[torch.Tensor]):
+    total_loss, targets = 0., 0
+    for ids in blocks:
+        if ids.size(1) < 2:
             continue
-        sample = torch.tensor([line_encoded])
-        if sample.numel() == 0:
-            continue
-        samples.append(sample)
-        n_run += 1
-        if n_run == n_samples:
-            break
-
-    # now concatenate all samples and split according to block size
-    cat_samples = torch.cat(samples, dim=1)
-    n_split = cat_samples.shape[1] // block_size
-    print(f" * Split into {n_split} blocks")
-    return [cat_samples[:, i*block_size:(i+1)*block_size] for i in range(n_split)]
-
-
-@torch.no_grad()
-def get_calib_feat(
-    model: nn.Module,
-    tokenizer: PreTrainedTokenizerBase
-) -> dict[str, list[torch.Tensor]]:
-    input_dict = dict()
-
-    def stat_input_max_hook(m, x, y, name):
-        if isinstance(x, tuple):
-            x = x[0]
-        x_max = x.view(-1, x.shape[-1]).abs().mean(dim=0).cpu().detach()
-        if name not in input_dict:
-            input_dict[name] = [x_max]
-        else:
-            input_dict[name] += [x_max]
-
-    hooks = []
-    for name, m in model.named_modules():
-        if isinstance(m, nn.Linear):
-            hooks.append(
-                m.register_forward_hook(
-                    partial(stat_input_max_hook, name=name)))
-
-    print("Collecting activation scales...")
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    samples = get_calib_dataset(tokenizer)
-    pbar = tqdm.tqdm(samples)
-    for input_ids in pbar:
-        input_ids = input_ids.to(device)
-        model(input_ids)
-
-    for hook in hooks:
-        hook.remove()
-    return input_dict
-
-
-@contextmanager
-def timer(label):
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-        torch.cuda.reset_peak_memory_stats()
-    t0 = time.perf_counter()
-    yield
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    dt = time.perf_counter() - t0
-    mem = torch.cuda.max_memory_allocated() / GiB if torch.cuda.is_available() else 0
-    print(f"[time] {label}: {dt:.1f}s  (peak VRAM {mem:.2f} GiB)")
+        ids = ids.to(model.device)
+        logits = model(ids, use_cache=False).logits[:, :-1].float()
+        labels = ids[:, 1:]
+        total_loss += F.cross_entropy(logits.reshape(-1, logits.size(-1)),
+                                      labels.reshape(-1), reduction="sum").item()
+        targets += labels.numel()
+    if not targets:
+        raise ValueError("Need at least one next-token target")
+    ppl = math.exp(total_loss / targets)
+    if not math.isfinite(ppl):
+        raise ValueError("Non-finite perplexity")
+    return ppl, targets

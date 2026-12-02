@@ -1,0 +1,17 @@
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Test perplexity on windows 17--32. Each column covers 16,368 targets. Widths are given in weight/activation order. SmoothQuant uses $\alpha=0.5$.}\label{tab:operands}
+\begin{tabular}{lrr}
+\toprule
+Setting & Llama-3.2-1B & OPT-1.3B \\
+\midrule
+FP16 & 12.35 & 19.69 \\
+Plain W4A16, weight group 128 & 14.95 & 20.35 \\
+Plain W16A4, activation group 32 & 13.23 & 22.38 \\
+Plain W4A4, 128/32 & 16.33 & 24.42 \\
+Plain W4A4, 32/32 & 14.82 & 22.22 \\
+AWQ W4A4, 128/32 & 15.00 & 21.47 \\
+AWQ W4A4, 32/32 & 14.17 & 24.37 \\
+SmoothQuant W4A4, 128/32 & 16.07 & 21.21 \\
+SmoothQuant W4A4, 32/32 & 14.68 & 21.23 \\
+\bottomrule\end{tabular}
+\end{table}
