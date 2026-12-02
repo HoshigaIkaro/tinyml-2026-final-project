@@ -56,7 +56,7 @@ def smooth_ln_fcs(
 
     s = get_smoothing_factor(
         x, [fc.weight.data for fc in fcs], migration_strength)
-    inv_s = 1.0 / s
+    inv_s = (1.0 / s).to(ln.bias.data.dtype)
 
     # scale input through layer norm
     ln.weight.data = (ln.weight.float() * inv_s).to(ln.weight.data.dtype)
@@ -107,6 +107,7 @@ def smooth_and_pseudo_quantize(
     migration_strength: float,
     input_feat: InputFeatures
 ):
+    # TODO: FIX PER-TOKEN DYNAMIC QUANTIZATION
     def quantize_activation_hook(module: nn.Module, input: tuple[torch.Tensor]):
         x = input[0]
         x_quant = pseudo_quantize_tensor(x, w_bit, q_group_size)
