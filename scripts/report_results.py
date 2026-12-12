@@ -20,8 +20,10 @@ def load_runs(root):
         runs.append((meta, rows))
     if not runs:
         raise ValueError(f"No completed runs in {root}")
-    settings = runs[0][0]["options"]
-    if any(meta["options"] != settings for meta, _ in runs):
+    # A pinned reproduction supplies a different checkpoint revision for each model.
+    settings = {key: value for key, value in runs[0][0]["options"].items() if key != "revision"}
+    if any({key: value for key, value in meta["options"].items() if key != "revision"} != settings
+           for meta, _ in runs):
         raise ValueError("Report tables require matching protocols")
     return runs, settings
 
@@ -44,6 +46,45 @@ def table(headers, rows, caption, label=None):
     return "\n".join(lines)
 
 
+def matched_follow_up_tables(root, output, prefix):
+    models = {"Llama-3.2-1B": "Llama-3.2-1B", "opt-1.3b": "OPT-1.3B"}
+    experiment, offset = {"clipping": ("activation_clipping", 48),
+                          "joint": ("joint_scale", 64)}[prefix]
+    records = []
+    for model in models:
+        directory = root / model
+        meta = json.loads((directory / "protocol.json").read_text())
+        if (not meta["complete"] or meta.get("experiment") != experiment
+                or meta["test_block_offset"] != offset or meta["options"]["test_blocks"] != 16
+                or meta["options"]["validation_blocks"] != 4):
+            raise ValueError(f"Unexpected {experiment} protocol in {directory}")
+        with (directory / "results.csv").open() as file:
+            records.append(list(csv.DictReader(file)))
+    methods = {"plain": "Plain", "awq": "AWQ", "smoothquant": "SmoothQuant"}
+    if prefix == "clipping":
+        methods.update(fixed_clip="Fixed clipping", gap_clip="Gap-gated clipping")
+    else:
+        methods["joint_scale"] = "Joint selection"
+    captions = {"test": f"Test perplexity on WikiText-2 windows {offset + 1}--{offset + 16}.",
+                "validation": "Perplexity on the four validation windows for the matched follow-up."}
+    decimals = 2 if prefix == "clipping" else 3
+    output.mkdir(parents=True, exist_ok=True)
+    for split, caption in captions.items():
+        baseline = [f"{float(get_row(r, split, 'fp16')['ppl']):,.{decimals}f}" for r in records]
+        rows = [["FP16", *(value for value in baseline for _ in (128, 32))]]
+        for method, label in methods.items():
+            alpha = 0.5 if method == "smoothquant" else None
+            values = [f"{float(get_row(r, split, method, 128, width, alpha)['ppl']):,.{decimals}f}"
+                      for r in records for width in (128, 32)]
+            rows.append([label, *values])
+        caption += r" All W4A4 rows use $G_w=128$. SmoothQuant uses $\alpha=0.5$."
+        headers = ["Method", *(f"{model}, {width}" for model in models.values()
+                              for width in (128, 32))]
+        caption += r" Each model column is labeled with its $G_a$. FP16 is repeated for reference."
+        (output / f"{prefix}_{split}.tex").write_text(table(
+            headers, rows, caption, f"tab:{prefix}-{split}") + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path)
@@ -51,7 +92,10 @@ def main():
     parser.add_argument("--prefix", default="pilot")
     args = parser.parse_args()
     if args.output is None:
-        args.output = Path("report") if args.prefix == "full" else Path("report/supplementary")
+        args.output = Path("report") if args.prefix in ("full", "joint") else Path("report/supplementary")
+    if args.prefix in ("clipping", "joint"):
+        matched_follow_up_tables(args.results, args.output, args.prefix)
+        return
     if args.prefix == "paired_ablation":
         # Checkpoint revisions vary by model. Keep this fixed-window table independent of the sweep.
         records = []

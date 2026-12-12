@@ -8,8 +8,9 @@ from torch import nn
 from torch.nn import functional as F
 
 
-def pseudo_quantize_tensor(w: torch.Tensor, n_bit: int = 4, q_group_size: int = -1):
-    """Affine round/dequantize along the last axis, independently per row."""
+def pseudo_quantize_tensor(w: torch.Tensor, n_bit: int = 4, q_group_size: int = -1, *,
+                           clipping=None):
+    """Affine round/dequantize per row group, optionally narrowing its bounds."""
     if not w.is_floating_point() or not 1 <= n_bit <= 8:
         raise ValueError("Expected floating point inputs and a precision from 1 to 8")
     width = w.shape[-1]
@@ -20,6 +21,18 @@ def pseudo_quantize_tensor(w: torch.Tensor, n_bit: int = 4, q_group_size: int = 
     lo = x.amin(dim=1, keepdim=True).clamp(max=0)
     hi = x.amax(dim=1, keepdim=True).clamp(min=0)
     levels = 2**n_bit - 1
+    if clipping == "fixed":
+        lo, hi = 0.9 * lo, 0.9 * hi
+    elif clipping == "gap":
+        if group > 1:
+            # Test both tails against the original, unclipped quantization step.
+            threshold = 2 * ((hi - lo) / levels)
+            next_lo = x.topk(2, dim=1, largest=False).values[:, 1:].clamp(max=0)
+            next_hi = x.topk(2, dim=1).values[:, 1:].clamp(min=0)
+            lo = torch.where(next_lo - lo > threshold, (lo + next_lo) / 2, lo)
+            hi = torch.where(hi - next_hi > threshold, (hi + next_hi) / 2, hi)
+    elif clipping is not None:
+        raise ValueError(f"Unknown clipping rule: {clipping}")
     step = (hi - lo) / levels
     step = torch.where(step == 0, 1., step)
     zero = (-lo / step).round().clamp(0, levels)
@@ -116,7 +129,8 @@ def collect_calibration(model, groups, blocks, tokens_per_block=16):
 
 
 @torch.inference_mode()
-def apply_quantization(groups, scales, weight_group, activation_group):
+def apply_quantization(groups, scales, weight_group, activation_group, *,
+                       activation_clipping=None):
     """Modify a fresh model once. None for weight_group disables weight rounding."""
     for group in groups:
         s = scales.get(group.name)
@@ -140,7 +154,8 @@ def apply_quantization(groups, scales, weight_group, activation_group):
                     if divisor is not None:
                         x = (x.float() / divisor).to(x.dtype)
                     if activation_group is not None:
-                        x = pseudo_quantize_tensor(x, 4, activation_group)
+                        x = pseudo_quantize_tensor(x, 4, activation_group,
+                                                   clipping=activation_clipping)
                     return (x, *args[1:])
                 layer.register_forward_pre_hook(before_linear)
 

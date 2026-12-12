@@ -14,12 +14,13 @@ from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from huggingface_hub import snapshot_download
 
-from awq import search_scales
+from awq import search_scales, select_joint_scale
 from smoothquant import smoothing_scales
 from utils import apply_quantization, collect_calibration, perplexity, projection_groups
 
 MODELS = ["meta-llama/Llama-3.2-1B", "meta-llama/Llama-3.2-3B", "facebook/opt-1.3b",
           "facebook/opt-2.7b"]
+CLIPPING_MODES = {"fixed_clip": "fixed", "gap_clip": "gap"}
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,15 @@ def ablation_settings(wide, narrow, alpha):
     return settings
 
 
+def matched_w4a4_settings(weight_width, activation_widths, alpha, methods):
+    settings = [Setting("fp16")]
+    for width in activation_widths:
+        for method in methods:
+            settings.append(Setting(method, weight_width, width,
+                                    alpha if method == "smoothquant" else None))
+    return settings
+
+
 def dataset_blocks(tokenizer, dataset_path, length, limits):
     blocks = {}
     for split, limit in limits.items():
@@ -82,6 +92,8 @@ def dataset_blocks(tokenizer, dataset_path, length, limits):
 @torch.inference_mode()
 def run_model(name, args, device, dataset_path):
     ablation = getattr(args, "follow_up_ablation", False)
+    clipping = getattr(args, "activation_clipping_experiment", False)
+    joint = getattr(args, "joint_scale_experiment", False)
     if Path(name).is_dir():
         path = Path(name).resolve()
     else:
@@ -93,15 +105,18 @@ def run_model(name, args, device, dataset_path):
                                       allow_patterns=patterns, local_files_only=args.offline))
     tokenizer = AutoTokenizer.from_pretrained(path)
     limits = {"train": args.calibration_blocks, "test": args.test_blocks}
-    if ablation:
-        limits["test"] *= 2
-    else:
+    offset = 64 if joint else 48 if clipping else args.test_blocks if ablation else 0
+    limits["test"] += offset
+    if not ablation:
         limits["validation"] = args.validation_blocks
     blocks = dataset_blocks(tokenizer, dataset_path, args.length, limits)
-    if ablation:
-        blocks["test"] = blocks["test"][args.test_blocks:]
+    if offset:
+        blocks["test"] = blocks["test"][offset:]
         if len(blocks["test"]) != args.test_blocks or any(b.size(1) != args.length for b in blocks["test"]):
-            raise ValueError("Not enough tokens for the second complete set of test windows")
+            raise ValueError("Not enough tokens for the requested test windows")
+    if (clipping or joint) and (len(blocks["validation"]) != args.validation_blocks
+                     or any(b.size(1) != args.length for b in blocks["validation"])):
+        raise ValueError("Not enough tokens for the requested validation windows")
 
     def load_model():
         return AutoModelForCausalLM.from_pretrained(path, dtype=torch.float16,
@@ -110,6 +125,12 @@ def run_model(name, args, device, dataset_path):
     anchor, sweep = design(args.groups, args.alphas, getattr(args, "sweep_scaled_groups", False))
     if ablation:
         sweep = ablation_settings(args.groups[0], args.groups[-1], args.alphas[0])
+    if clipping:
+        sweep = matched_w4a4_settings(args.groups[0], args.groups, args.alphas[0],
+                                      ("plain", *CLIPPING_MODES, "awq", "smoothquant"))
+    if joint:
+        sweep = matched_w4a4_settings(args.groups[0], args.groups, args.alphas[0],
+                                      ("plain", "awq", "smoothquant", "joint_scale"))
     directory = args.output / name.split("/")[-1]
     directory.mkdir(parents=True, exist_ok=True)
     csv_path, protocol_path = directory / "results.csv", directory / "protocol.json"
@@ -117,7 +138,8 @@ def run_model(name, args, device, dataset_path):
                if k not in ("output", "models", "offline", "resume", "device")}
     if not options.get("sweep_scaled_groups"):
         options.pop("sweep_scaled_groups", None)
-    for key in ("follow_up_ablation", "revision", "dataset_revision"):
+    for key in ("follow_up_ablation", "activation_clipping_experiment", "joint_scale_experiment",
+                "revision", "dataset_revision"):
         if not options.get(key):
             options.pop(key, None)
     gpu = torch.cuda.get_device_name() if str(device).startswith("cuda") else None
@@ -128,6 +150,11 @@ def run_model(name, args, device, dataset_path):
                     blocks={s: [b.shape[1] for b in bs] for s, bs in blocks.items()})
     if ablation:
         protocol.update(experiment="paired_ablation", test_block_offset=args.test_blocks)
+    if clipping:
+        protocol.update(experiment="activation_clipping", test_block_offset=offset,
+                        activation_clipping=dict(fixed_ratio=0.9, gap_steps=2, gap_fraction=0.5))
+    if joint:
+        protocol.update(experiment="joint_scale", test_block_offset=offset)
     rows, scores, baseline = [], {}, {}
     if args.resume and protocol_path.exists():
         previous = json.loads(protocol_path.read_text())
@@ -179,7 +206,26 @@ def run_model(name, args, device, dataset_path):
         ratios_by_width[width] = ratios
     for alpha in args.alphas:
         scales["smoothquant", alpha] = smoothing_scales(groups, calibration, alpha)
-    del group, groups, model, calibration
+    if joint:
+        weight_group = args.groups[0]
+        awq = scales["awq", weight_group]
+        smoothquant = scales["smoothquant", args.alphas[0]]
+        choices = {}
+        for width in args.groups:
+            selected = {}
+            choices[width] = {}
+            for group in groups:
+                scale, choice = select_joint_scale(group, calibration[group.name],
+                                                   weight_group, width, awq[group.name],
+                                                   smoothquant.get(group.name))
+                if scale is not None:
+                    selected[group.name] = scale
+                choices[width][group.name] = choice
+            scales["joint_scale", width] = selected
+        save_protocol(joint_scale_choices=choices)
+    del groups, model, calibration
+    # The loop variable still references the final projection group.
+    del group
     save_protocol(awq_ratios=ratios_by_width[args.groups[0]])
     if len(ratios_by_width) > 1:
         save_protocol(awq_ratios_by_weight_group=ratios_by_width)
@@ -189,10 +235,13 @@ def run_model(name, args, device, dataset_path):
         if not splits:
             return
         model = load_model()
-        key = (setting.method, setting.alpha if setting.method == "smoothquant" else setting.weight_group)
+        scale_keys = {"smoothquant": setting.alpha, "joint_scale": setting.activation_group}
+        key = (setting.method, scale_keys.get(setting.method, setting.weight_group))
         if setting.method != "fp16":
-            apply_quantization(projection_groups(model), {} if setting.method == "plain" else scales[key], setting.weight_group,
-                               setting.activation_group)
+            selected_scales = {} if setting.method in ("plain", *CLIPPING_MODES) else scales[key]
+            apply_quantization(projection_groups(model), selected_scales,
+                               setting.weight_group, setting.activation_group,
+                               activation_clipping=CLIPPING_MODES.get(setting.method))
         for split in splits:
             ppl, targets = perplexity(model, blocks[split])
             if setting.method == "fp16":
@@ -209,6 +258,12 @@ def run_model(name, args, device, dataset_path):
     if ablation:
         for setting in sweep:
             measure(setting, ("test",))
+        save_protocol(complete=True)
+        return
+
+    if clipping or joint:
+        for setting in sweep:
+            measure(setting, ("validation", "test"))
         save_protocol(complete=True)
         return
 
@@ -240,8 +295,13 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("results"))
     parser.add_argument("--sweep-scaled-groups", action="store_true",
                         help="Also vary each group width for AWQ and SmoothQuant")
-    parser.add_argument("--follow-up-ablation", action="store_true",
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--follow-up-ablation", action="store_true",
                         help="Score fixed operand and width controls on the next set of test windows")
+    experiment.add_argument("--activation-clipping-experiment", action="store_true",
+                            help="Compare clipping and rescaling controls starting at test window 49")
+    experiment.add_argument("--joint-scale-experiment", action="store_true",
+                            help="Compare joint scale selection and scaling controls starting at test window 65")
     parser.add_argument("--revision", help="Checkpoint revision")
     parser.add_argument("--dataset-revision", help="WikiText-2 revision")
     parser.add_argument("--resume", action="store_true", help="Reuse matching rows from an interrupted run")
