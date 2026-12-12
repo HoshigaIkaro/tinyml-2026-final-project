@@ -6,6 +6,7 @@
 \title{Evaluating Group-wise 4-bit Weight and Activation\\Quantization on Llama and OPT}
 \author{Danny Antonelli \qquad Sushrut Borkar \qquad Tony Chen \\ MIT 6.5940 Final Project}
 \begin{document}
+\renewcommand{\labelitemi}{$\bullet$}
 \maketitle
 \begin{abstract}
 We extend MIT 6.5940 Lab~4 to group-wise four-bit weight and activation
@@ -243,8 +244,35 @@ On an NVIDIA L4, we score all settings and a fresh FP16 reference on
 windows 65--80, a disjoint test slice with 16,368 targets per checkpoint.
 
 \input{findings}
+\par\noindent
+\begin{minipage}{\linewidth}
 \section*{Contributions}
 Danny Antonelli, Sushrut Borkar, and Tony Chen contributed equally to this project.
+The technical contributions were as follows:
+
+\noindent\textbf{Danny}\par
+\begin{itemize}
+\item Extended Lab~4's weight-only workflow to four-bit weights and activations in Llama and OPT decoder projections.
+\item Implemented affine quantization with independent weight and activation group sizes and explicit handling of all-zero groups.
+\item Collected activation statistics from calibration text and applied channel scales across projections that share an input.
+\end{itemize}
+
+
+\noindent\textbf{Sushrut}\par
+\begin{itemize}
+\item Analyzed the activation-clipping experiment and the held-out perplexity results for JSS and the scaling baselines.
+\item Developed JSS to rank preset and interpolated channel scales by projection reconstruction error with both operands quantized.
+\item Designed WikiText-2 evaluations with separate calibration, validation, and test windows and matched FP16 references.
+\end{itemize}
+
+
+\noindent\textbf{Tony}\par
+\begin{itemize}
+\item Adapted AWQ and SmoothQuant to a common W4A4 quantizer for comparisons at matched group sizes.
+\item Verified quantization and scoring with unit tests and small-model runs, and checked the reported scores against the executed Colab notebooks.
+\item Built a resumable reproduction workflow that pins model and dataset revisions, saves machine-readable results, and regenerates the report tables.
+\end{itemize}
+\end{minipage}\par
 
 \begin{thebibliography}{9}
 \bibitem{lab} MIT 6.5940, EfficientML.ai. \emph{Lab 4: Quantization}.
