@@ -1,0 +1,71 @@
+
+\documentclass{article}
+\usepackage[nonanonymous]{neurips_2026}
+\usepackage{graphicx} % Required for inserting images
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+
+\title{Comparison of W4A4 Quantization Techniques}
+\author{Danny Antonelli \\ \texttt{danny\_a@mit.edu} \And Sushrut Borkar \\ \texttt{sborkar@mit.edu} \And Tony Chen \\ \texttt{tochen@mit.edu}}
+\date{November 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+Large language models (LLMs) have shown strong capabilities across a wide range of tasks, but large memory and computation costs make them infeasible to use on many devices. One technique to reduce the memory requirement of these models is quantization, which takes the weights of models and reduces their bit length, shrinking them and allowing for faster computation. By reducing the number of bits required to represent the model, it can improve inference efficiency. However, reduced bit length introduces errors due to lower precision. 
+
+We will explore W4A4 quantization, where both weights and activations are quantized with 4 bits.
+We want to compare original models to models that have undergone two types of quantization, AWQ\cite{lin2026awqactivationawareweightquantization} and SmoothQuant\cite{xiao2024smoothquantaccurateefficientposttraining}. AWQ was implemented in Lab 4. However, this focused on only weight quantization. We will extend this to activation quantization. We will also test SmoothQuant, which focuses on 8 bit quantization, and adapt it to 4 bits. We will focus on evaluating the perplexity of the W4A4 quantized models against the FP16 baseline. 
+
+\section{Methodology}
+
+\textbf{Group-wise weight quantization.} First, we will implement group-wise weight quantization. While Lab 4 involved computing a single zero point and scale for the entire weight tensor, group-wise weight quantization will involve computing these parameters separately for each group. We will investigate how this improves performance by comparing to the baseline linear quantization. We will also test different group sizes and evaluate the perplexity for each of them to find the optimal group size. 
+
+We will then apply activation-aware weight quantization (AWQ). AWQ uses the principle that some weights are more important than others and seeks to preserve them during quantization. It identifies weights that are salient by the activation outliers and then scales them to preserve their importance post-quantization. We will start by using the version we have coded from Lab 4, and adjust it to do group quantization. 
+
+\textbf{4-bit activation quantization.} Next, we will extend quantization to activations instead of just weights. Activations are hard to quantize because they vary with the inputs and can have wide ranges. A small number of large activation outliers can harm the quantization quality. We will explore group-wise activation quantization in 4 bits, and explore different quantization group sizes like for the weight quantization. 
+
+We will use SmoothQuant as a starting point. SmoothQuant is motivated by the difficulty of quantizing activations when there are outliers. SmoothQuant tries to offload this difficulty onto the weights, which are easier to quantize due to their more uniform nature. SmoothQuant is currently set up for W8A8 quantization, so adapting this technique to W4A4 will be one of the first steps of the project. We will explore how SmoothQuant in W4A4 affects the perplexity of the tested models. 
+
+\textbf{W4A4 quantization.} We will combine weight quantization with activation quantization. We will experiment with varying the scaling parameters and group sizes and test the performance of the basic group-wise W4A4 against the AWQ and SmoothQuant baselines. 
+
+To evaluate models, we will use pseudo-quantization like in Lab 4. This will involve quantizing and dequantizing the models to check how the floating point numbers changed. 
+
+For evaluation, we will use the WikiText-2 dataset and Llama models. We will use perplexity to evaluate the changes, measuring against the baseline given by the FP16 models. 
+
+\section{Plan}
+
+We will use the facebook/opt-1.3b\cite{zhang2022opt} model for the baseline comparisons.
+
+First we will implement group-wise quantization for AWQ, as we already have a base implementation from Lab 4 running on the facebook/opt-1.3b model. 
+
+Then, we will implement an W4A4 version of SmoothQuant that does group-wise quantization, and test it on the baseline model. We will compare its results to the AWQ quantized model.
+
+Once we know that our AWQ and SmoothQuant implementations are working, we will use other models to evaluate and compare these quantization methods. We want to compare how the quantization quality compares for this model with the following models:
+
+facebook/opt-2.7b\cite{zhang2022opt} - A larger model that has a similar architecture to our baseline.
+
+EleutherAI/pythia-1.4b - A similar sized model to the baseline that uses a different architecture.
+
+meta-llama/Llama-3.2-1B - A similar sized model to the baseline that uses a different architecture, and also BF16 instead of FP16, which may influence quantization.
+
+meta-llama/Llama-3.2-3B - A model similar in size to the opt-2.7b and with the same architecture as the Llama-3.2-1B, giving us the ability to compare quantization effectiveness with both model size and weight percision.
+
+If time permits, we will also experiment with other models of various sizes and architectures for more data.
+
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+
+\end{document}

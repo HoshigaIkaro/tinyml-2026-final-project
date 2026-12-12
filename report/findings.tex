@@ -1,0 +1,113 @@
+\section{Results}
+\subsection{Baseline comparison at common group sizes}
+Table~\ref{tab:matched} compares the three W4A4 methods under the same
+rounding rule with 128 weights and 128 activations per group. On
+Llama-3.2-1B, plain rounding produced a test perplexity of 16.31.
+AWQ reduced it to 14.13 and SmoothQuant to 15.67, compared with 10.36
+in FP16. On Llama-3.2-3B, the corresponding scores were 10.29, 9.71,
+and 10.14, compared with 8.20 in FP16. Thus both scaling rules
+improved on direct rounding at these widths, with AWQ giving the larger
+improvement on both Llama checkpoints.
+
+\input{full_tables}
+
+The same comparison favored SmoothQuant on OPT. On OPT-1.3B, plain
+rounding raised perplexity from 17.15 to 43.40. AWQ and SmoothQuant
+reduced it to 30.98 and 30.31, respectively. Both methods still left a
+substantial gap at these group sizes. On OPT-2.7B, plain rounding,
+AWQ, and SmoothQuant scored 17.50, 15.71, and 15.36, respectively,
+against an FP16 reference of 14.63.
+
+The W4A16 rows in Table~\ref{tab:matched} give a baseline for the
+weight-grouping step inherited from the lab. With floating-point
+activations, replacing one range per output row with one range per 128
+weights reduced plain perplexity on all four checkpoints. For example,
+on Llama-3.2-1B perplexity fell from 19.76 to 12.57, and on OPT-1.3B
+it fell from 96.73 to 17.80.
+
+\subsection{Group size and scaling strength on validation text}
+At a weight group size of 128, reducing the activation group size from 128 to 32
+lowered validation perplexity for every method on every checkpoint
+(Table~\ref{tab:grid}). For plain rounding on Llama-3.2-1B, reducing only
+the weight group size lowered perplexity from 11.89 to 10.54. Reducing
+only the activation group size lowered it to 10.28. On OPT-1.3B, the
+corresponding changes were larger. Perplexity fell from 34.29 to 27.03
+with smaller weight groups and to 17.53 with smaller activation groups.
+
+The scale parameter also affected validation perplexity. At $(128,128)$,
+increasing SmoothQuant strength from $\alpha=0.5$ to $0.75$ reduced
+OPT-1.3B perplexity from 26.08 to 15.98. The same change on Llama-3.2-3B
+moved perplexity only from 7.69 to 7.70. On OPT-1.3B, keeping
+$\alpha=0.5$ and reducing the activation width to 32 gave a slightly
+lower score of 15.04. The sweep varied one group size at a time and
+tested other values of $\alpha$ only at the reference group sizes.
+
+Eleven of the twelve method--checkpoint pairs selected $(G_w,G_a)=(128,32)$.
+SmoothQuant on OPT-2.7B selected $(64,128)$, with validation perplexity
+11.80 versus 11.91 at $(128,32)$. All four selected SmoothQuant settings
+used $\alpha=0.5$.
+
+\subsection{Test perplexity at the selected settings}
+Table~\ref{tab:selected} reports the held-out result for each method after
+validation selection. On Llama-3.2-1B, AWQ at $(128,32)$ scored 12.80,
+compared with 13.88 for plain rounding and 13.72 for SmoothQuant at the
+same widths. On Llama-3.2-3B, AWQ scored 9.15, compared with 9.38 for
+plain rounding and 9.53 for SmoothQuant. The best measured gaps to FP16
+on the two Llama models were therefore 2.44 and 0.95 perplexity points,
+or 23.6\% and 11.6\% relative to their respective references.
+
+SmoothQuant at $(128,32)$ brought OPT-1.3B test perplexity down to 18.46,
+a gap of 1.31 points to FP16. At the same widths, AWQ scored 18.86 and
+plain rounding scored 21.01. On OPT-2.7B, the selected SmoothQuant setting
+scored 15.17, a gap of 0.53. The relative increases for these two
+SmoothQuant configurations were 7.7\% and 3.7\%.
+
+\subsection{Joint Scale Selection on a separate test slice}
+Table~\ref{tab:joint-test} compares JSS with the three baselines at
+matched group sizes. JSS improved on AWQ at both widths on Llama-3.2-1B.
+At $G_a=32$, it reduced test perplexity from 9.258 to 9.183. The
+FP16 reference was 7.545.
+At $G_a=128$, it reduced perplexity from 10.342 to 10.182. The gains
+were 0.075 and 0.159 points from the unrounded scores. JSS also led
+on validation at both widths (Table~\ref{tab:joint-validation}).
+
+\input{joint_test}
+
+On OPT-1.3B, JSS improved on AWQ and plain rounding at
+both widths, while SmoothQuant retained the lowest test perplexity.
+At $G_a=128$, JSS trailed SmoothQuant by 0.492 points.
+At $G_a=32$, JSS led SmoothQuant by 0.037 points on
+validation, then trailed it by 0.039 points on test (13.144 versus
+13.105). At this width the test gaps to FP16 were 0.970 for JSS
+and 0.930 for SmoothQuant.
+
+At $G_a=32$, JSS selected the geometric mean for 18 of 64 projection
+groups on Llama-3.2-1B and 17 of 96 on OPT-1.3B. The unmodified AWQ
+scale was the most frequent selection on each model, at 29 and 33
+groups, respectively.
+
+\section{Discussion and conclusion}
+Reducing the activation group size improved validation perplexity
+more consistently than changing the scaling rule. On OPT-1.3B,
+reducing the activation group size from 128 to 32 at a fixed weight
+group size of 128 helped more than switching between AWQ and SmoothQuant
+at the reference group sizes. Method choice still mattered on Llama,
+where AWQ led on both models in the primary sweep.
+
+On the separate two-model slice, JSS improved on AWQ by a small amount
+at both tested group sizes on Llama-3.2-1B. The search optimizes
+local projection error on inputs collected before quantization, while
+test perplexity reflects the accumulated effects of rounding throughout
+the decoder. On OPT-1.3B, the small validation advantage at group size
+32 reversed on test, illustrating the limits of local reconstruction as
+a guide to perplexity. Because JSS changes the candidate set and the
+scoring criterion together, these results cannot attribute the Llama
+improvement to the interpolation or the scoring rule alone.
+
+The primary sweep covers four checkpoints, and the JSS follow-up covers
+two. Both use sixteen test windows per checkpoint. Each reported gap
+compares identical tokens within a checkpoint because tokenizers can
+divide the same text differently across model families. Four validation
+windows and a limited grid constrain the reported choices. The simulation
+measures prediction quality under four-bit rounding. Speed and memory use
+would require a separate evaluation with packed four-bit codes.

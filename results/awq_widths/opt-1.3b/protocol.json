@@ -1,0 +1,21 @@
+{
+  "model": "facebook/opt-1.3b",
+  "revision": "3f5c25d0bc631cb57ac65913f76e22c2dfb61d62",
+  "dataset_revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "device": "Apple M4 Pro",
+  "torch": "2.10.0",
+  "transformers": "4.57.6",
+  "dtype": "float16",
+  "attention": "eager",
+  "train_windows": [
+    1,
+    4
+  ],
+  "test_windows": [
+    33,
+    48
+  ],
+  "context": 1024,
+  "calibration_samples_per_window": 16,
+  "search_exponents": "results/full/opt-1.3b/protocol.json"
+}

@@ -1,0 +1,53 @@
+We ran the bounded protocol on an Apple M4 Pro using PyTorch 2.10.0
+and Transformers 4.57.6. We varied the plain weight and activation group widths
+between 128 and 32, one axis at a time. The bounded SmoothQuant sweep used
+$\alpha\in\{0.25,0.5\}$ at fixed widths. AWQ used the same three candidate
+exponents in both the W4A16 and W4A4 evaluations.
+
+\input{pilot_tables}
+
+\paragraph{What changes when activations are rounded?}
+On Llama-3.2-1B, full-row weight rounding gave a perplexity of 26.77. At
+the same four bits, splitting each weight row into groups of 128 reduced this
+to 15.99. Rounding activation groups of 128 as well raised it to 21.40, a
+5.41-point increase at fixed weights. AWQ weight scaling gave 14.89 with
+FP16 activations and 18.57 with A4, an increase of 3.68. This separates the
+weight-only result that the homework measures from the cost incurred at
+the model's activation inputs.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=.91\linewidth]{pilot_gaps.pdf}
+\caption{Held-out change in perplexity from each checkpoint's FP16 baseline
+with both group widths fixed at 128. Lower bars indicate smaller gaps.}
+\end{figure}
+
+\paragraph{Effect of changing a group width.}
+For Llama-3.2-1B the two one-axis changes to plain W4A4 were close on
+validation. Narrowing only the weight group gave 9.00 and narrowing only the
+activation group gave 8.96, compared with 10.59 at the reference widths. The
+latter setting was selected before comparing test scores. Its test perplexity
+was 17.68, or 5.40 above FP16. It therefore closed 3.71 points of the gap of
+the plain 128/128 setting. The 0.04-point validation difference between the
+two narrower variants on a single window provides little evidence that one
+axis should always take priority.
+
+\paragraph{Do the results transfer across checkpoints?}
+With both group sizes held at 128, AWQ had the lowest W4A4 test perplexity on
+both Llama models. On Llama-3.2-3B it gave 13.50, compared with 14.50 for
+plain rounding, 14.57 for SmoothQuant and 10.63 for FP16. Narrowing the plain
+activation group to 32 reduced the gap from 3.87 to 2.25 points. The same
+one-axis change was selected on all three checkpoints, although the remaining
+gap on OPT was much larger. The narrower plain setting uses more activation
+ranges per token than any scaled setting in the pilot. The Colab comparison
+also gives the scaling methods access to these smaller groups.
+
+OPT-1.3B illustrates why the homework's weight-only result cannot predict W4A4
+perplexity. Grouped W4A16 moved from the FP16 reference of 22.82 to 24.45.
+Adding plain A4 at group size 128 raised test perplexity to 59.32. At the
+same widths SmoothQuant gave 48.33, improving over AWQ's 51.50. Its
+validation sweep selected $\alpha=0.25$, which gave 50.03 on test. The lower
+validation score therefore did not carry over to the two test windows. Plain
+rounding with activation groups of 32 gave 40.74, still 17.92 points above
+FP16. These are paired measurements of quantization sensitivity within each
+model. They do not identify whether size, training, or architectural choices
+caused the difference between families.

@@ -1,0 +1,28 @@
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Test perplexity on windows 33--48. Search is the weight width used to choose AWQ exponents. $G_w$ is the width actually used to round weights. A4 uses groups of 32. The checkpoints are Llama-3.2-1B and OPT-1.3B. Dashes mark inapplicable settings or scores outside this comparison.}\label{tab:crossed}
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Search & $G_w$ & Llama A16 & Llama A4 & OPT A16 & OPT A4 \\
+\midrule
+FP16 & --- & --- & 11.95 & --- & 19.00 & --- \\
+Plain & --- & 128 & --- & 15.49 & --- & 23.43 \\
+Plain & --- & 32 & --- & 14.09 & --- & 22.34 \\
+AWQ & 128 & 128 & 13.52 & 14.50 & 19.30 & 21.01 \\
+AWQ & 128 & 32 & 12.73 & 13.53 & 19.20 & 21.41 \\
+AWQ & 32 & 128 & 13.55 & 14.46 & 19.58 & 21.15 \\
+AWQ & 32 & 32 & 12.75 & 13.59 & 19.44 & 21.89 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{SmoothQuant validation perplexity at three scaling strengths with $G_a=32$. Test columns use windows 33--48 and compare the fixed strength with the validation choice.}\label{tab:alpha}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Model & $G_w$ & .25 & .50 & .75 & Chosen $\alpha$ & Test .50 & Test chosen \\
+\midrule
+Llama-3.2-1B & 128 & 10.46 & 10.20 & 10.10 & 0.75 & 15.09 & 15.12 \\
+Llama-3.2-1B & 32 & 9.66 & 9.25 & 9.19 & 0.75 & 14.05 & 13.93 \\
+OPT-1.3B & 128 & 21.39 & 15.66 & 15.36 & 0.75 & 20.44 & 20.90 \\
+OPT-1.3B & 32 & 18.93 & 15.11 & 15.45 & 0.5 & 20.54 & 20.54 \\
+\bottomrule\end{tabular}
+\end{table}

@@ -1,0 +1,47 @@
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Matched test perplexity. W4A4 uses $G_w=G_a=128$ and SmoothQuant uses $\alpha=0.5$. The full-row control uses one group per output channel.}
+\begin{tabular}{lrrr}
+\toprule
+Setting & Llama 1B & Llama 3B & OPT 1.3b \\
+\midrule
+FP16 & 12.28 & 10.63 & 22.82 \\
+Plain W4A16, full row & 26.77 & 14.33 & 150.84 \\
+Plain W4A16, group 128 & 15.99 & 12.20 & 24.45 \\
+AWQ W4A16, group 128 & 14.89 & 11.59 & 24.17 \\
+Plain W4A4 & 21.40 & 14.50 & 59.32 \\
+AWQ W4A4 & 18.57 & 13.50 & 51.50 \\
+SmoothQuant W4A4 & 21.24 & 14.57 & 48.33 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Validation perplexity for group-size and smoothing-strength selection. Ordered pairs denote $(G_w,G_a)$.}
+\begin{tabular}{lrrr}
+\toprule
+Setting & Llama 1B & Llama 3B & OPT 1.3b \\
+\midrule
+Plain, (128, 128) & 10.59 & 6.71 & 32.18 \\
+Plain, (32, 128) & 9.00 & 6.59 & 28.72 \\
+Plain, (128, 32) & 8.96 & 6.20 & 27.51 \\
+SmoothQuant, $\alpha=0.5$ & 10.09 & 6.74 & 32.45 \\
+SmoothQuant, $\alpha=0.25$ & 11.03 & 6.81 & 29.57 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Held-out scores at the validation-selected setting for each W4A4 method.}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Method & $G_w$ & $G_a$ & $\alpha$ & Test PPL & $\Delta$PPL \\
+\midrule
+Llama 1B & Plain & 128 & 32 & --- & 17.68 & +5.40 \\
+Llama 1B & AWQ & 128 & 128 & --- & 18.57 & +6.29 \\
+Llama 1B & SmoothQuant & 128 & 128 & 0.5 & 21.24 & +8.95 \\
+Llama 3B & Plain & 128 & 32 & --- & 12.88 & +2.25 \\
+Llama 3B & AWQ & 128 & 128 & --- & 13.50 & +2.87 \\
+Llama 3B & SmoothQuant & 128 & 128 & 0.5 & 14.57 & +3.94 \\
+OPT 1.3b & Plain & 128 & 32 & --- & 40.74 & +17.92 \\
+OPT 1.3b & AWQ & 128 & 128 & --- & 51.50 & +28.68 \\
+OPT 1.3b & SmoothQuant & 128 & 128 & 0.25 & 50.03 & +27.21 \\
+\bottomrule\end{tabular}
+\end{table}

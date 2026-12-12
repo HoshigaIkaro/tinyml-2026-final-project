@@ -1,0 +1,10 @@
+Final Project Report
+
+All submissions must be in PDF format, 5 pages at least.
+Please clearly explain each team member’s contribution to the project in the report.
+Code open source is highly encouraged. The open-source score is evaluated based on three key dimensions:
+Accessibility: The code and scripts are publicly available on GitHub.
+Documentation: A well-written README or tutorial is provided.
+Usability: A push-the-button script is included to run the experiments and generate the results.
+Demo is highly encouraged. Please provide the demo video link in the report and present the live demo during the poster presentation.
+You must format your submission using the NeurIPS template: https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zipLinks to an external site.

@@ -1,0 +1,13 @@
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Test perplexity on WikiText-2 windows 65--80. All W4A4 rows use $G_w=128$. SmoothQuant uses $\alpha=0.5$. Each model column is labeled with its $G_a$. FP16 is repeated for reference.}\label{tab:joint-test}
+\begin{tabular}{lrrrr}
+\toprule
+Method & Llama-3.2-1B, 128 & Llama-3.2-1B, 32 & OPT-1.3B, 128 & OPT-1.3B, 32 \\
+\midrule
+FP16 & 7.545 & 7.545 & 12.174 & 12.174 \\
+Plain & 12.008 & 10.220 & 29.852 & 14.542 \\
+AWQ & 10.342 & 9.258 & 22.619 & 13.369 \\
+SmoothQuant & 11.479 & 10.047 & 21.915 & 13.105 \\
+Joint selection & 10.182 & 9.183 & 22.407 & 13.144 \\
+\bottomrule\end{tabular}
+\end{table}
