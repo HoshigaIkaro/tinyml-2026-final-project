@@ -2,7 +2,7 @@
 
 How closely do four-bit weights and activations preserve FP16 perplexity? This MIT 6.5940 final project extends Lab 4's weight-only OPT experiment to the inputs of decoder linear layers. It compares plain group-wise rounding, AWQ channel scaling and SmoothQuant scaling on two Llama and two OPT checkpoints.
 
-[Public GitHub source](https://github.com/HoshigaIkaro/tinyml-2026-final-project/tree/w4a4-final-project) · [Final report (PDF)](report/report.pdf) · [Poster (PDF)](poster/TinyML%20Poster%20Presentation.pdf) · [Editable poster](poster/TinyML%20Poster%20Presentation.pptx)
+[Public GitHub source](https://github.com/HoshigaIkaro/tinyml-2026-final-project/tree/w4a4-final-project) · [Final report (PDF)](report/report.pdf) · [Overleaf source ZIP](report/overleaf.zip) · [Poster (PDF)](poster/TinyML%20Poster%20Presentation.pdf) · [Editable poster](poster/TinyML%20Poster%20Presentation.pptx)
 
 ## Quick start
 
