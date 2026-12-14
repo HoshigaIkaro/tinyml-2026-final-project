@@ -6,7 +6,7 @@ from torch import nn
 from transformers import (GPTNeoXConfig, GPTNeoXForCausalLM, LlamaConfig, LlamaForCausalLM,
                           OPTConfig, OPTForCausalLM)
 
-from awq import search_scales
+from awq import search_scales, select_joint_scale
 from baseline import design
 from smoothquant import smoothing_scales
 from utils import (Calibration, ProjectionGroup, apply_quantization, collect_calibration,
@@ -28,6 +28,40 @@ def test_group_quantization():
                                pseudo_quantize_tensor(x[0], 4, 4))
     with pytest.raises(ValueError):
         pseudo_quantize_tensor(x, 4, 3)
+
+
+def test_activation_clipping_only_changes_isolated_endpoints():
+    x = torch.tensor([[-2., -2., 0., 5., 10.],
+                      [-10., -5., 0., 2., 2.],
+                      [-2., -2., 0., 10., 10.],
+                      [0., 0., 0., 0., 0.]], dtype=torch.float32)
+    gap = pseudo_quantize_tensor(x, 4, 5, clipping="gap")
+    # The first row's bounds are [-2, 7.5] before aligning the grid to zero.
+    step = 9.5 / 15
+    torch.testing.assert_close(gap[0], torch.tensor([-3, -3, 0, 8, 12]) * step)
+    torch.testing.assert_close(gap[1], -gap[0].flip(0))
+    torch.testing.assert_close(gap[2:], pseudo_quantize_tensor(x[2:], 4, 5))
+    fixed_input = torch.tensor([[-1., -1., 0., 5., 10.]])
+    fixed = pseudo_quantize_tensor(fixed_input, 4, 5, clipping="fixed")
+    torch.testing.assert_close(fixed[0], torch.tensor([-1, -1, 0, 8, 14]) * (9.9 / 15))
+    torch.testing.assert_close(pseudo_quantize_tensor(x, 4, 1, clipping="gap"),
+                               pseudo_quantize_tensor(x, 4, 1))
+
+
+def test_joint_scale_search_scores_both_quantized_operands():
+    layer = nn.Linear(4, 2, bias=False)
+    weights = torch.tensor([[1., 1., 1., 1.], [-1., 1., 1., 1.]])
+    with torch.no_grad():
+        layer.weight.copy_(weights)
+    x = torch.tensor([[1., 1., 1., 0.], [100., 1., 1., 0.]])
+    stats = Calibration(x.abs().amax(0), x.abs().mean(0), x)
+    group = ProjectionGroup("linear", None, (layer,))
+    awq = torch.ones(4)
+    smoothquant = torch.tensor([4., 1., 1., 1.])
+    scale, name = select_joint_scale(group, stats, 4, 4, awq, smoothquant)
+    assert name == "smoothquant"
+    torch.testing.assert_close(scale, smoothquant)
+    torch.testing.assert_close(layer.weight, weights)
 
 
 def tiny(arch):
@@ -145,7 +179,8 @@ def test_runner_writes_matched_scores_and_resumes(tmp_path, monkeypatch):
     data.mkdir()
     monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "datasets"))
     for split in ("train", "validation", "test"):
-        pq.write_table(pa.table({"text": ["a b c " * 20]}), data / f"{split}-000.parquet")
+        repeats = 200 if split == "test" else 20
+        pq.write_table(pa.table({"text": ["a b c " * repeats]}), data / f"{split}-000.parquet")
     args = SimpleNamespace(groups=[4, 2], alphas=[.5, .25], ratios=[0., .5],
                            length=8, calibration_blocks=1, validation_blocks=1, test_blocks=2,
                            sample_tokens=4, output=tmp_path / "out", resume=True, offline=True,
@@ -203,6 +238,45 @@ def test_runner_writes_matched_scores_and_resumes(tmp_path, monkeypatch):
     expected, count = perplexity(reference_model, test_ids[2:])
     assert float(extra[0]["ppl"]) == pytest.approx(expected)
     assert all(int(r["targets"]) == count for r in extra)
+
+    args.follow_up_ablation = False
+    args.activation_clipping_experiment = True
+    args.output = tmp_path / "clipping"
+    baseline.run_model(str(model_dir), args, "cpu", data)
+    folder = args.output / model_dir.name
+    meta = json.loads((folder / "protocol.json").read_text())
+    assert meta["complete"] and meta["experiment"] == "activation_clipping"
+    assert meta["test_block_offset"] == 48
+    with (folder / "results.csv").open() as file:
+        clipped = list(csv.DictReader(file))
+    expected = {(split, method, str(width)) for split in ("validation", "test")
+                for method in ("plain", "fixed_clip", "gap_clip", "awq", "smoothquant")
+                for width in (2, 4)}
+    assert {(r["split"], r["method"], r["activation_group"]) for r in clipped
+            if r["method"] != "fp16"} == expected
+    assert len(clipped) == 22
+    assert {r["weight_group"] for r in clipped if r["method"] != "fp16"} == {"4"}
+    test_ids = baseline.dataset_blocks(PreTrainedTokenizerFast.from_pretrained(model_dir),
+                                       data, 8, {"test": 50})["test"]
+    expected_ppl, count = perplexity(reference_model, test_ids[48:])
+    assert float(clipped[1]["ppl"]) == pytest.approx(expected_ppl)
+    assert all(int(r["targets"]) == count for r in clipped if r["split"] == "test")
+
+    args.activation_clipping_experiment = False
+    args.joint_scale_experiment = True
+    args.output = tmp_path / "joint"
+    baseline.run_model(str(model_dir), args, "cpu", data)
+    folder = args.output / model_dir.name
+    joint = json.loads((folder / "protocol.json").read_text())
+    assert joint["complete"] and joint["experiment"] == "joint_scale"
+    assert joint["test_block_offset"] == 64
+    assert set(joint["joint_scale_choices"]) == {"2", "4"}
+    assert all(len(choices) == 4 for choices in joint["joint_scale_choices"].values())
+    with (folder / "results.csv").open() as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 18
+    assert {r["activation_group"] for r in rows if r["method"] == "joint_scale"} == {"2", "4"}
+    assert {r["targets"] for r in rows if r["split"] == "test"} == {"14"}
 
 
 def test_colab_sweeps_all_methods_at_matched_sizes():

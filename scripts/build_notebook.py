@@ -5,8 +5,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--follow-up", "--pythia-only", action="store_true", help="Build the Pythia and ablation notebook")
-follow_up = parser.parse_args().follow_up
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--follow-up", "--pythia-only", action="store_true", help="Build the Pythia and ablation notebook")
+mode.add_argument("--activation-clipping", action="store_true", help="Build the activation clipping notebook")
+mode.add_argument("--joint-scale", action="store_true", help="Build the joint W4A4 scale selection notebook")
+args = parser.parse_args()
+follow_up = args.follow_up
+clipping = args.activation_clipping
+joint = args.joint_scale
 cells = []
 
 
@@ -18,6 +24,54 @@ def add(kind, text):
 
 
 add("markdown", """
+# Joint scale selection for group-wise W4A4
+
+Select a **Colab GPU runtime** (an L4 is suitable) and choose **Run all**.
+OPT is public. Llama needs an approved Hugging Face account and a Colab secret named
+`HF_TOKEN` or a token entered at the hidden prompt.
+
+This experiment compares plain rounding, AWQ, SmoothQuant and joint scale selection
+on OPT-1.3B and Llama-3.2-1B. We fix weight groups at 128 and test activation groups
+of 32 and 128. All methods use the same four-bit affine quantizer. SmoothQuant uses
+alpha 0.5 and the AWQ baseline uses the original weight-only search.
+
+Joint selection scores the output reconstruction error using both quantized weights
+and quantized activations. For each group of projections sharing an input, the candidate
+scales are identity, AWQ and, where available, SmoothQuant and the geometric mean of AWQ
+and SmoothQuant. For groups without SmoothQuant, the square root of the AWQ scale
+provides a milder candidate. This offline search uses the original training calibration
+samples and keeps the selected scales fixed at evaluation time. The notebook logs
+how often each candidate is chosen and stores every group’s choice in the protocol.
+The reconstruction idea is related to [OmniQuant](https://proceedings.iclr.cc/paper_files/paper/2024/hash/c6483c8a68083af3383f91ee0dc6db95-Abstract-Conference.html);
+this experiment uses a small preset candidate set instead of learning a transformation.
+
+All preset settings are scored on the original validation windows and on fresh
+test windows 65–80 (16,368 next-token targets per model). Compare methods at the same
+width against each other and against the FP16 reference measured on those same windows.
+""" if joint else """
+# Group-wise W4A4 with activation clipping
+
+Open this notebook in Colab, select a **GPU runtime** (an L4 is suitable), and choose **Run all**.
+OPT is public. Llama needs an approved Hugging Face account and a Colab secret named
+`HF_TOKEN` or a token entered at the hidden prompt.
+
+On OPT-1.3B and Llama-3.2-1B, compare plain rounding, fixed 0.9 activation clipping,
+gap-gated activation clipping, AWQ and SmoothQuant. All use weight groups of 128 and
+activation groups of either 32 or 128. The clipping methods use the same rounded weights
+as plain W4A4. SmoothQuant uses alpha 0.5 and AWQ retains its original calibration search.
+For gap-gated clipping, move an isolated endpoint halfway toward its neighbor if
+their gap exceeds two steps of the original four-bit quantizer. Both conditions
+are evaluated independently and the range always includes zero.
+
+The notebook uses the original model and dataset revisions and calibration and validation
+windows. It reports every preset condition and a fresh FP16 reference on previously unused
+test windows 49–64 (16,368 next-token targets per checkpoint), as well as on validation.
+Compare each clipping result with plain W4A4 at the same width.
+
+The fixed-ratio control follows the clipping idea in
+[QuaRot](https://github.com/spcl/QuaRot/blob/main/fake_quant/quant_utils.py#L123-L141).
+The gap trigger is the experimental change in this notebook.
+""" if clipping else """
 # WikiText-2 follow-up experiments
 Select an **L4 GPU**, allow this notebook to read the Colab secret `HF_TOKEN` for Llama-3.2-1B,
 then choose **Run all**. The public OPT and Pythia cells can run without that secret.
@@ -64,7 +118,7 @@ del token
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers==4.57.6",
                 "datasets>=3,<5"], check=True)
 """
-if follow_up:
+if follow_up or clipping or joint:
     setup = setup.replace('os.environ["HF_TOKEN"] = token or getpass("Hugging Face read token (hidden): ")',
                           'if token:\n    os.environ["HF_TOKEN"] = token')
 add("code", setup)
@@ -84,15 +138,18 @@ import json
 import pandas as pd
 from IPython.display import display
 
-def run_model(model_id, revision=None, dataset_revision=None):
+def run_model(model_id, revision=None, dataset_revision=None, experiment="paired_ablation"):
     command = [sys.executable, "-u", "baseline.py", "--models", model_id,
                "--device", "cuda", "--resume", "--sweep-scaled-groups", "--output", "results/full"]
     output = Path("results/full")
     if revision is not None:
-        output = Path("results/paired_ablation")
+        output = Path("results") / experiment
+        flag = {"paired_ablation": "--follow-up-ablation",
+                "activation_clipping": "--activation-clipping-experiment",
+                "joint_scale": "--joint-scale-experiment"}[experiment]
         command = [sys.executable, "-u", "baseline.py", "--models", model_id,
                    "--device", "cuda", "--resume", "--output", str(output),
-                   "--follow-up-ablation", "--groups", "128", "32", "--alphas", "0.5",
+                   flag, "--groups", "128", "32", "--alphas", "0.5",
                    "--revision", revision, "--dataset-revision", dataset_revision]
     # Pipe the child log through the kernel so Colab saves errors with the cell.
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -105,14 +162,35 @@ def run_model(model_id, revision=None, dataset_revision=None):
     with (folder / "results.csv").open() as file:
         rows = list(csv.DictReader(file))
     protocol = json.loads((folder / "protocol.json").read_text())
-    display(pd.DataFrame(rows).query("split == 'test'")[
-        ["method", "weight_group", "activation_group", "alpha", "ppl", "delta_ppl", "targets"]
-    ])
+    df = pd.DataFrame(rows)
+    if protocol.get("experiment") in ("activation_clipping", "joint_scale"):
+        table = df.pivot(index=["activation_group", "method"], columns="split",
+                         values=["ppl", "delta_ppl"]).astype(float)
+        display(table.round(4))
+        if protocol["experiment"] == "joint_scale":
+            from collections import Counter
+            for width, choices in protocol["joint_scale_choices"].items():
+                print(f"Activation width {width} scale choices: {dict(Counter(choices.values()))}")
+    else:
+        display(df.query("split == 'test'")[
+            ["method", "weight_group", "activation_group", "alpha", "ppl", "delta_ppl", "targets"]
+        ])
     print("W4A4_RESULT " + json.dumps({"protocol": protocol, "rows": rows}, separators=(",", ":")))
 """)
 models = ["meta-llama/Llama-3.2-1B", "meta-llama/Llama-3.2-3B", "facebook/opt-1.3b",
-          "facebook/opt-2.7b"]
-if follow_up:
+          "facebook/opt-2.7b", "bigscience/bloom-1b7", "bigscience/bloom-3b", "deepseek-ai/deepseek-coder-1.3b-instruct"]
+if clipping or joint:
+    experiment_name = "joint_scale" if joint else "activation_clipping"
+    for model in ["facebook/opt-1.3b", "meta-llama/Llama-3.2-1B", "bigscience/bloom-1b7"]:
+        protocol = json.loads((ROOT / "results/full" / model.split("/")[-1] / "protocol.json").read_text())
+        add("markdown", f"## {model.split('/')[-1]}")
+        token_prompt = "" if model.startswith("facebook/") else """
+if not os.environ.get("HF_TOKEN"):
+    os.environ["HF_TOKEN"] = getpass("Hugging Face read token (hidden): ")
+"""
+        add("code", token_prompt + f'run_model("{model}", revision="{protocol["revision"]}", '
+                    f'dataset_revision="{protocol["dataset_revision"]}", experiment="{experiment_name}")')
+elif follow_up:
     add("code", """
 status = {}
 def run_cell(model_id, **kwargs):
@@ -154,5 +232,6 @@ nb = dict(nbformat=4, nbformat_minor=4, cells=cells, metadata={
     "kernelspec": {"name": "python3", "display_name": "Python 3"},
     "language_info": {"name": "python"}, "accelerator": "GPU",
     "colab": {"provenance": []}})
-filename = "follow_up.ipynb" if follow_up else "w4a4_colab.ipynb"
+filename = ("joint_scale.ipynb" if joint else "activation_clipping.ipynb" if clipping
+            else "follow_up.ipynb" if follow_up else "w4a4_colab.ipynb")
 (ROOT / "notebooks" / filename).write_text(json.dumps(nb, indent=1) + "\n")
