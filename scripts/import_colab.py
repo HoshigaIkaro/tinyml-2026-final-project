@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 MODELS = {"meta-llama/Llama-3.2-1B", "meta-llama/Llama-3.2-3B", "facebook/opt-1.3b",
-          "facebook/opt-2.7b", "EleutherAI/pythia-1.4b"}
+          "facebook/opt-2.7b",  "bigscience/bloom-1b7", "bigscience/bloom-3b", "deepseek-ai/deepseek-coder-1.3b-instruct"}
 
 
 def main():

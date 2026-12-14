@@ -178,10 +178,10 @@ def run_model(model_id, revision=None, dataset_revision=None, experiment="paired
     print("W4A4_RESULT " + json.dumps({"protocol": protocol, "rows": rows}, separators=(",", ":")))
 """)
 models = ["meta-llama/Llama-3.2-1B", "meta-llama/Llama-3.2-3B", "facebook/opt-1.3b",
-          "facebook/opt-2.7b"]
+          "facebook/opt-2.7b", "bigscience/bloom-1b7", "bigscience/bloom-3b", "deepseek-ai/deepseek-coder-1.3b-instruct"]
 if clipping or joint:
     experiment_name = "joint_scale" if joint else "activation_clipping"
-    for model in ["facebook/opt-1.3b", "meta-llama/Llama-3.2-1B"]:
+    for model in ["facebook/opt-1.3b", "meta-llama/Llama-3.2-1B", "bigscience/bloom-1b7"]:
         protocol = json.loads((ROOT / "results/full" / model.split("/")[-1] / "protocol.json").read_text())
         add("markdown", f"## {model.split('/')[-1]}")
         token_prompt = "" if model.startswith("facebook/") else """
