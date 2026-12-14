@@ -1,13 +1,13 @@
 \begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
 \caption{Perplexity on the four validation windows for the matched follow-up. All W4A4 rows use $G_w=128$. SmoothQuant uses $\alpha=0.5$. Each model column is labeled with its $G_a$. FP16 is repeated for reference.}\label{tab:joint-validation}
-\begin{tabular}{lrrrr}
+\begin{tabular}{lrrrrrr}
 \toprule
-Method & Llama-3.2-1B, 128 & Llama-3.2-1B, 32 & OPT-1.3B, 128 & OPT-1.3B, 32 \\
+Method & Llama-3.2-1B, 128 & Llama-3.2-1B, 32 & OPT-1.3B, 128 & OPT-1.3B, 32 & bloom-1b7, 128 & bloom-1b7, 32\\
 \midrule
-FP16 & 7.824 & 7.824 & 14.012 & 14.012 \\
-Plain & 11.889 & 10.276 & 34.294 & 17.534 \\
-AWQ & 10.414 & 9.355 & 27.507 & 15.898 \\
-SmoothQuant & 11.580 & 10.070 & 26.075 & 15.045 \\
-Joint selection & 10.202 & 9.334 & 26.240 & 15.008 \\
+FP16 & 7.824 & 7.824 & 14.012 & 14.012 & 12.935 & 12.935\\
+Plain & 11.889 & 10.276 & 34.294 & 17.534 & 14.345 & 13.767\\
+AWQ & 10.414 & 9.355 & 27.507 & 15.898 & 13.894 & 13.638 \\
+SmoothQuant & 11.580 & 10.070 & 26.075 & 15.045 & 14.172 & 13.769\\
+Joint selection & 10.202 & 9.334 & 26.240 & 15.008 & 13.838 & 13.603 \\
 \bottomrule\end{tabular}
 \end{table}

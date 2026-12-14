@@ -1,0 +1,25 @@
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Validation perplexity for group-size and smoothing-strength selection. Ordered pairs denote $(G_w,G_a)$. The width sweep uses $\alpha=0.5$ for SmoothQuant. The strength sweep fixes both widths at 128.}\label{tab:grid}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Setting & Llama 1B & Llama 3B & Bloom 1b7 & Bloom 3b & Deepseek 1.3b & OPT 1.3B & OPT 2.7B \\
+\midrule
+Plain, (128, 128) & 11.89 & 7.67 & 14.11 & 11.92 & 19.01 & 34.29 & 13.88 \\
+Plain, (64, 128) & 11.26 & 7.50 & 13.99 & 11.55 & 19.12 & 31.97 & 13.55 \\
+Plain, (128, 64) & 10.94 & 7.53 & 13.63 & 11.50 & 18.75 & 26.95 & 12.46 \\
+Plain, (32, 128) & 10.54 & 7.45 & 13.74 & 11.68 & 19.33 & 27.03 & 12.99 \\
+Plain, (128, 32) & 10.28 & 7.27 & 13.40 & 11.38 & 18.06 & 17.53 & 12.08 \\
+AWQ, (128, 128) & 10.41 & 7.39 & 13.42 & 11.39 & 18.98 & 27.51 & 12.12 \\
+AWQ, (64, 128) & 10.20 & 7.16 & 13.28 & 11.37 & 18.45 & 28.46 & 12.13 \\
+AWQ, (128, 64) & 9.75 & 7.20 & 13.25 & 11.36 & 18.75 & 26.28 & 11.96 \\
+AWQ, (32, 128) & 9.83 & 7.19 & 13.17 & 11.32 & 18.15 & 28.12 & 23.41 \\
+AWQ, (128, 32) & 9.35 & 7.03 & 13.12 & 11.29 & 18.16 & 15.90 & 11.94 \\
+SmoothQuant, (128, 128) & 11.58 & 7.69 & 13.69 & 11.51 & 20.06 & 26.08 & 12.05 \\
+SmoothQuant, (64, 128) & 10.64 & 7.42 & 13.41 & 11.54 & 19.54 & 26.22 & 11.80 \\
+SmoothQuant, (128, 64) & 10.70 & 7.26 & 13.42 & 11.26 & 18.81 & 25.28 & 11.96 \\
+SmoothQuant, (32, 128) & 10.39 & 7.33 & 13.48 & 11.35 & 18.85 & 26.33 & 11.81 \\
+SmoothQuant, (128, 32) & 10.07 & 7.23 & 13.23 & 11.15 & 18.56 & 15.04 & 11.91 \\
+SmoothQuant, $\alpha=0.25$ & 13.02 & 8.00 & 14.37 & 11.86 & 20.65 & 25.95 & 12.54 \\
+SmoothQuant, $\alpha=0.75$ & 11.38 & 7.70 & 13.55 & 11.48 & 18.66 & 15.98 & 12.20 \\
+\bottomrule\end{tabular}
+\end{table}
