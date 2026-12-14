@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENTS = {"full": "full", "joint_scale": "joint"}
-JOINT_MODELS = ("opt-1.3b", "Llama-3.2-1B")
+JOINT_MODELS = ("opt-1.3b", "Llama-3.2-1B", "bloom-1b7")
 OPTIONS = ("groups", "alphas", "ratios", "length", "calibration_blocks",
            "sample_tokens", "validation_blocks", "test_blocks",
            "sweep_scaled_groups", "joint_scale_experiment")

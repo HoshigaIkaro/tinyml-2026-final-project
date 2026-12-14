@@ -47,7 +47,7 @@ def table(headers, rows, caption, label=None):
 
 
 def matched_follow_up_tables(root, output, prefix):
-    models = {"Llama-3.2-1B": "Llama-3.2-1B", "opt-1.3b": "OPT-1.3B"}
+    models = {"Llama-3.2-1B": "Llama-3.2-1B", "opt-1.3b": "OPT-1.3B", "opt-2.7b": "OPT-2.7B", "bloom-1b7": "bloom-1b7", "bloom-3b": "bloom-3b", "deepseek-coder-1.3b-instruct": "deepseek-coder-1.3b-instruct"}
     experiment, offset = {"clipping": ("activation_clipping", 48),
                           "joint": ("joint_scale", 64)}[prefix]
     records = []
@@ -104,7 +104,7 @@ def main():
             meta = json.loads(path.read_text())
             if meta.get("experiment") != "paired_ablation" or not meta["complete"] or meta["test_block_offset"] != 16:
                 raise ValueError(f"Unexpected ablation protocol in {path}")
-            names.append(meta["model"].split("/")[-1].replace("opt-1.3b", "OPT-1.3B"))
+            names.append(meta["model"].split("/")[-1].replace("opt-1.3b", "OPT-1.3B").replace("opt-2.7b", "OPT-2.7B"))
             with path.with_name("results.csv").open() as f:
                 records.append(list(csv.DictReader(f)))
         if not records:
@@ -126,7 +126,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     wg = settings["groups"][0]
     alpha = settings["alphas"][0]
-    names = [meta["model"].split("/")[-1].replace("Llama-3.2-", "Llama ").replace("opt-1.3b", "OPT 1.3B").replace("opt-2.7b", "OPT 2.7B").replace("pythia-", "Pythia ")
+    names = [meta["model"].split("/")[-1].replace("Llama-3.2-", "Llama ").replace("opt-1.3b", "OPT 1.3B").replace("opt-2.7b", "OPT 2.7B").replace("pythia-", "Pythia ").replace("deepseek-coder-", "Deepseek ").replace("-instruct", "").replace("bloom-", "Bloom ")
              for meta, _ in runs]
     configs = [
         ("FP16", ("fp16",)), ("Plain W4A16, full row", ("plain", -1)),
